@@ -5,6 +5,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'app_settings.dart';
 import 'browser_controller.dart';
 import 'core/store.dart';
 import 'url_input.dart';
@@ -12,7 +13,7 @@ import 'url_input.dart';
 /// Shields state: the blocking extension's status and per-site settings
 /// (kept in the encrypted store).
 class ShieldsController extends ChangeNotifier {
-  ShieldsController(this._browser, this._store) {
+  ShieldsController(this._browser, this._store, [this._settings]) {
     _browser.onShieldsStatus = (s) {
       status = s;
       notifyListeners();
@@ -27,6 +28,7 @@ class ShieldsController extends ChangeNotifier {
 
   final BrowserController _browser;
   final Store? _store;
+  final AppSettings? _settings;
   final Map<String, Map<String, dynamic>> _sites = {};
   static const _app = MethodChannel('bacchus/app');
 
@@ -72,7 +74,7 @@ class ShieldsController extends ChangeNotifier {
     } on Object {
       current = null;
     }
-    final merged = {...?(current ?? _sites[key]), ...settings};
+    final merged = {...?(current ?? _sites[key]), ...settings}..removeWhere((k, v) => v == null);
     _sites[key] = merged;
     try {
       _store?.setSite(key, merged);
@@ -93,6 +95,38 @@ class ShieldsController extends ChangeNotifier {
     } on Object {
       // No engine (host tests).
     }
+  }
+
+  /// Per-site dark mode: null follows the global switch.
+  bool? darkOverride(String url) => site(url)['dark_mode'] as bool?;
+  bool darkOn(String url) => darkOverride(url) ?? (_settings?.darkPages ?? false);
+
+  Future<void> setDarkOverride(String url, bool? on) async {
+    final key = siteKey(url);
+    _save(url, {'dark_mode': on});
+    if (on == null) _sites[key]?.remove('dark_mode');
+    await pushDark();
+  }
+
+  Future<void> pushDark() async {
+    final s = _settings;
+    final sites = <String, bool>{
+      for (final e in _sites.entries)
+        if (e.value['dark_mode'] is bool) e.key: e.value['dark_mode'] as bool,
+    };
+    try {
+      await _browser.darkConfig({
+        'enabled': s?.darkPages ?? false,
+        'brightness': s?.darkBrightness ?? 100,
+        'contrast': s?.darkContrast ?? 100,
+        'sepia': s?.darkSepia ?? 0,
+        'grayscale': 0,
+        'sites': sites,
+      });
+    } on Object {
+      // No engine (host tests).
+    }
+    notifyListeners();
   }
 
   Future<void> setShields(String url, bool on) async {
@@ -122,6 +156,32 @@ class ShieldsController extends ChangeNotifier {
   Future<void> restart() => _app.invokeMethod('restart');
   Future<void> updateLists() => _browser.shieldsUpdate();
   Future<void> refreshStatus() => _browser.shieldsStatus();
+
+  /// Forgets every per-site setting (burn).
+  Future<void> clearAll() async {
+    _sites.clear();
+    try {
+      await _app.invokeMethod('setRfpExemptions', {'hosts': <String>[]});
+    } on Object {
+      // Not on Android.
+    }
+    restartNeeded = rfpAtStart.isNotEmpty;
+    await push();
+    await pushDark();
+  }
+
+  /// Forgets one site's settings.
+  Future<void> forget(String url) async {
+    final key = siteKey(url);
+    _sites.remove(key);
+    try {
+      _store?.setSite(key, const {});
+    } on Object {
+      // Ignore.
+    }
+    await push();
+    await pushDark();
+  }
 
   List<String> get sitesWithShieldsOff =>
       _sites.entries.where((e) => e.value['shields_off'] == true).map((e) => e.key).toList()

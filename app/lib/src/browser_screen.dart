@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_lock.dart';
 import 'app_settings.dart';
+import 'auth.dart';
 import 'core/vault.dart';
 import 'vault_screen.dart';
 import 'browser_controller.dart';
@@ -47,6 +48,8 @@ enum _Menu {
   history,
   downloads,
   passwords,
+  darkMode,
+  burn,
   settings,
   selfTest,
 }
@@ -87,7 +90,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   late final AppSettings _settings = widget.settings ?? AppSettings(widget.store);
   late final PopupPolicy _policy = PopupPolicy(widget.store);
   late final Safety _safety = widget.safety ?? Safety(null);
-  late final ShieldsController _shields = ShieldsController(_browser, _store);
+  late final ShieldsController _shields = ShieldsController(_browser, _store, _settings);
   late final DownloadsController _downloads = DownloadsController(_browser, _safety, _settings)
     ..onReady = _onDownloadReady;
 
@@ -128,6 +131,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       }
     }
     _shields.push();
+    _shields.pushDark();
     _ensureTab().then((_) => _updateListsIfDue());
   }
 
@@ -269,10 +273,117 @@ class _BrowserScreenState extends State<BrowserScreen> {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) =>
-          ShieldsSheet(browser: _browser, shields: _shields, popupsBlocked: _silentlyBlocked),
+      builder: (_) => ShieldsSheet(
+        browser: _browser,
+        shields: _shields,
+        popupsBlocked: _silentlyBlocked,
+        onForgetSite: _forgetSite,
+      ),
     );
     _shields.refreshStatus().catchError((_) {});
+  }
+
+  Future<void> _forgetSite(String url) async {
+    final host = Uri.tryParse(url)?.host ?? '';
+    if (host.isEmpty) return;
+    try {
+      await _browser.forgetSite(host);
+      final store = _store;
+      if (store != null) {
+        for (final v in store.history(search: host, limit: 100000)) {
+          if (Uri.tryParse(v.url)?.host == host) store.deleteVisit(v.id);
+        }
+      }
+      _policy.forget(url);
+      await _shields.forget(url);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$host forgotten')));
+      }
+      await _browser.reload();
+    } on Object catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not forget: $e')));
+      }
+    }
+  }
+
+  /// "Delete everything" (docs/PLAN.md 3.5).
+  Future<void> _burn() async {
+    var vault = false, bookmarks = false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => AlertDialog(
+          icon: const Icon(Icons.local_fire_department),
+          title: const Text('Burn everything?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Closes all tabs and deletes history, saved searches, cookies, site data, '
+                'cache, downloads and per-site settings. Your app settings stay.',
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: bookmarks,
+                onChanged: (v) => set(() => bookmarks = v ?? false),
+                title: const Text('Also delete bookmarks'),
+              ),
+              if (widget.vault?.exists ?? false)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: vault,
+                  onChanged: (v) => set(() => vault = v ?? false),
+                  title: const Text('Also delete the password vault'),
+                  subtitle: const Text('Cannot be undone. Export it first if you need it.'),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Burn')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    final problems = <String>[];
+    Future<void> step(String name, FutureOr<void> Function() f) async {
+      try {
+        await f();
+      } on Object catch (e) {
+        problems.add('$name: $e');
+      }
+    }
+
+    await step('engine', _browser.burn);
+    final store = _store;
+    if (store != null) {
+      await step('history', store.clearHistory);
+      await step('site settings', store.clearSites);
+      if (bookmarks) await step('bookmarks', store.clearBookmarks);
+    }
+    if (vault && widget.vault != null) {
+      await step('vault', widget.vault!.wipe);
+      await step('fingerprint key', Auth.forgetVaultKey);
+    }
+    _policy.clear();
+    await step('shields', _shields.clearAll);
+    await step('downloads', _downloads.clearAll);
+    await step('clipboard', () => Clipboard.setData(const ClipboardData(text: '')));
+    _blocked.clear();
+    _silentlyBlocked = 0;
+    await _ensureTab();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          problems.isEmpty ? 'Everything burned.' : 'Burned, with problems: ${problems.join('; ')}',
+        ),
+      ),
+    );
+    setState(() {});
   }
 
   void _showDownloads() {
@@ -623,6 +734,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
         _push(HistoryScreen(store: _store, onOpen: _open));
       case _Menu.downloads:
         _showDownloads();
+      case _Menu.darkMode:
+        _settings.darkPages = !_settings.darkPages;
+        _shields.pushDark();
+      case _Menu.burn:
+        _burn();
       case _Menu.passwords:
         final v = widget.vault;
         if (v != null) _push(VaultScreen(vault: v));
@@ -634,6 +750,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
             safety: _safety,
             onUpdateLists: () => _updateListsIfDue(force: true),
             lock: widget.lock,
+            onDarkChanged: _shields.pushDark,
           ),
         );
       case _Menu.selfTest:
@@ -684,6 +801,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       onTabs: _showTabs,
       onMenu: _onMenu,
       hasVault: widget.vault != null,
+      darkPages: _settings.darkPages,
       selfTestRunning: _selfTest.running,
     );
     return Scaffold(
@@ -757,6 +875,7 @@ class _Toolbar extends StatelessWidget {
     required this.onTabs,
     required this.onMenu,
     required this.hasVault,
+    required this.darkPages,
     this.selfTestRunning = false,
   });
 
@@ -774,6 +893,7 @@ class _Toolbar extends StatelessWidget {
   final VoidCallback onTabs;
   final ValueChanged<_Menu> onMenu;
   final bool hasVault;
+  final bool darkPages;
   final bool selfTestRunning;
 
   @override
@@ -871,6 +991,12 @@ class _Toolbar extends StatelessWidget {
               item(_Menu.history, Icons.history, 'History'),
               item(_Menu.downloads, Icons.download_outlined, 'Downloads'),
               item(_Menu.passwords, Icons.key_outlined, 'Passwords', enabled: hasVault),
+              CheckedPopupMenuItem(
+                value: _Menu.darkMode,
+                checked: darkPages,
+                child: const Text('Dark mode for sites'),
+              ),
+              item(_Menu.burn, Icons.local_fire_department_outlined, 'Burn everything'),
               item(_Menu.settings, Icons.settings_outlined, 'Settings'),
               if (kDevBuild) ...[
                 const PopupMenuDivider(),

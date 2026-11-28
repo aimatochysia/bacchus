@@ -142,6 +142,20 @@ class BrowserController extends ChangeNotifier {
 
   Future<void> shieldsConfig({required bool enabled, required List<String> shieldsOff}) =>
       _channel.invokeMethod('shieldsConfig', {'enabled': enabled, 'shieldsOff': shieldsOff});
+
+  /// Closes every tab and clears all web data in the engine.
+  Future<void> burn() async {
+    await _channel.invokeMethod('burn');
+    _tabs.clear();
+    _activeId = null;
+    notifyListeners();
+  }
+
+  /// Clears cookies, storage and cache of one site (base domain).
+  Future<void> forgetSite(String host) => _channel.invokeMethod('forgetSite', {'host': host});
+
+  Future<void> darkConfig(Map<String, Object?> config) =>
+      _channel.invokeMethod('darkConfig', config);
   Future<void> shieldsUpdate() => _channel.invokeMethod('shieldsUpdate');
   Future<void> shieldsStatus() => _channel.invokeMethod('shieldsStatus');
 

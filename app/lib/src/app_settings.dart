@@ -92,6 +92,16 @@ class AppSettings extends ChangeNotifier {
   String get virusTotalKey => _get('virustotal_key') ?? '';
   set virusTotalKey(String v) => _set('virustotal_key', v.trim().isEmpty ? null : v.trim());
 
+  /// Dark mode for web pages (Dark Reader), with its theme.
+  bool get darkPages => _bool('dark_pages', false);
+  set darkPages(bool v) => _set('dark_pages', '$v');
+  int get darkBrightness => int.tryParse(_get('dark_brightness') ?? '') ?? 100;
+  set darkBrightness(int v) => _set('dark_brightness', '$v');
+  int get darkContrast => int.tryParse(_get('dark_contrast') ?? '') ?? 100;
+  set darkContrast(int v) => _set('dark_contrast', '$v');
+  int get darkSepia => int.tryParse(_get('dark_sepia') ?? '') ?? 0;
+  set darkSepia(int v) => _set('dark_sepia', '$v');
+
   /// App lock with PIN (and fingerprint), on by default.
   bool get appLock => _bool('app_lock', true);
   set appLock(bool v) => _set('app_lock', '$v');

@@ -183,6 +183,17 @@ class DownloadsController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Deletes every download's cached file and forgets the list (burn).
+  Future<void> clearAll() async {
+    for (final d in items.where(
+      (d) => d.state == DownloadState.ready || d.state == DownloadState.downloading,
+    )) {
+      await discard(d);
+    }
+    items.clear();
+    notifyListeners();
+  }
+
   /// Drops cached files of private-tab downloads (when private tabs close).
   Future<void> discardPrivate() async {
     if (!items.any((d) => d.private)) return;

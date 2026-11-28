@@ -15,10 +15,14 @@ class ShieldsSheet extends StatelessWidget {
     required this.browser,
     required this.shields,
     required this.popupsBlocked,
+    this.onForgetSite,
   });
   final BrowserController browser;
   final ShieldsController shields;
   final int popupsBlocked;
+
+  /// Clears this site's cookies, storage, history and settings.
+  final Future<void> Function(String url)? onForgetSite;
 
   @override
   Widget build(BuildContext context) {
@@ -68,6 +72,18 @@ class ShieldsSheet extends StatelessWidget {
                   value: shields.fingerprintingRelaxed(url),
                   onChanged: (v) => shields.setFingerprintingRelaxed(url, v),
                 ),
+                if (onForgetSite != null)
+                  ListTile(
+                    leading: const Icon(Icons.local_fire_department_outlined),
+                    title: const Text('Forget this site'),
+                    subtitle: const Text(
+                      'Deletes its cookies, storage, cache, history and settings.',
+                    ),
+                    onTap: () async {
+                      await onForgetSite!(url);
+                      if (context.mounted) Navigator.pop(context);
+                    },
+                  ),
                 if (shields.restartNeeded)
                   ListTile(
                     leading: const Icon(Icons.restart_alt),

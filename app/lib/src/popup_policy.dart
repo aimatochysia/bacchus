@@ -62,5 +62,8 @@ class PopupPolicy {
 
   void forget(String site) => _remember(siteKey(site), SitePopupRule.ask);
 
+  /// Forgets every rule in memory (after the store was wiped).
+  void clear() => _rules.clear();
+
   Map<String, SitePopupRule> get rules => Map.unmodifiable(_rules);
 }

@@ -19,7 +19,11 @@ class SettingsScreen extends StatelessWidget {
     required this.safety,
     required this.onUpdateLists,
     this.lock,
+    this.onDarkChanged,
   });
+
+  /// Called after a dark mode setting changed, to update open pages.
+  final VoidCallback? onDarkChanged;
   final AppLock? lock;
   final AppSettings settings;
   final PopupPolicy popups;
@@ -142,6 +146,34 @@ class SettingsScreen extends StatelessWidget {
                   if (d != null) s.historyDays = d;
                 },
               ),
+              section('Appearance'),
+              SwitchListTile(
+                secondary: const Icon(Icons.dark_mode_outlined),
+                title: const Text('Dark mode for sites'),
+                subtitle: const Text('Built-in Dark Reader. Change it per site from the shield.'),
+                value: s.darkPages,
+                onChanged: (v) {
+                  s.darkPages = v;
+                  onDarkChanged?.call();
+                },
+              ),
+              for (final (label, get, set, min, max) in [
+                ('Brightness', () => s.darkBrightness, (int v) => s.darkBrightness = v, 50, 150),
+                ('Contrast', () => s.darkContrast, (int v) => s.darkContrast = v, 50, 150),
+                ('Sepia', () => s.darkSepia, (int v) => s.darkSepia = v, 0, 100),
+              ])
+                ListTile(
+                  contentPadding: const EdgeInsets.only(left: 72, right: 16),
+                  title: Text('$label ${get()}%'),
+                  subtitle: Slider(
+                    value: get().toDouble().clamp(min.toDouble(), max.toDouble()),
+                    min: min.toDouble(),
+                    max: max.toDouble(),
+                    divisions: (max - min) ~/ 5,
+                    onChanged: (v) => set(v.round()),
+                    onChangeEnd: (_) => onDarkChanged?.call(),
+                  ),
+                ),
               section('Security'),
               if (lock != null) ...[
                 SwitchListTile(

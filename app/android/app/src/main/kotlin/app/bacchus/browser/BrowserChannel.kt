@@ -20,6 +20,7 @@ import org.mozilla.geckoview.GeckoSession.PromptDelegate.PromptResponse
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.GeckoWebExecutor
+import org.mozilla.geckoview.StorageController
 import org.mozilla.geckoview.WebRequest
 import org.mozilla.geckoview.WebResponse
 
@@ -61,11 +62,13 @@ class BrowserChannel(
     private var view: GeckoView? = null
     private val downloads = Downloads(runtimeContext) { m, a -> channel.invokeMethod(m, a) }
     private val executor by lazy { GeckoWebExecutor(runtime) }
+    private val dark = DarkMode(runtime)
     private val shields = Shields(runtime) { status -> channel.invokeMethod("onShieldsStatus", status) }
 
     init {
         channel.setMethodCallHandler(this)
         shields.start()
+        dark.start()
         // Saved logins come from the vault in the Rust core, through Flutter.
         // Nothing is stored by Gecko itself.
         runtime.autocompleteStorageDelegate = object : Autocomplete.StorageDelegate {
@@ -328,6 +331,31 @@ class BrowserChannel(
                     call.argument<Boolean>("enabled") != false,
                     call.argument<List<String>>("shieldsOff") ?: emptyList(),
                 )
+                result.success(null)
+            }
+            // Burn: close every tab and clear all web data (cookies, storage,
+            // cache, permissions, logins state). Flutter wipes its own data.
+            "burn" -> {
+                view?.releaseSession()
+                tabs.values.forEach { shields.detach(it.session); it.session.close() }
+                tabs.clear()
+                selected = null
+                downloads.discardAll()
+                runtime.storageController.clearData(StorageController.ClearFlags.ALL).accept(
+                    { result.success(true) },
+                    { e -> result.error("burn", e?.message, null) },
+                )
+            }
+            "forgetSite" -> {
+                val host = call.argument<String>("host") ?: return result.error("bad_args", "host", null)
+                runtime.storageController.clearDataFromBaseDomain(host, StorageController.ClearFlags.ALL).accept(
+                    { result.success(true) },
+                    { e -> result.error("forget", e?.message, null) },
+                )
+            }
+            "darkConfig" -> {
+                @Suppress("UNCHECKED_CAST")
+                dark.configure((call.arguments as? Map<String, Any?>) ?: emptyMap())
                 result.success(null)
             }
             "shieldsUpdate" -> { shields.update(); result.success(null) }
