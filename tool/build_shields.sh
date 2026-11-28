@@ -13,6 +13,14 @@ ls -la "$ext"/shields_wasm*
 
 [ "${1:-}" = "--no-lists" ] && exit 0
 mkdir -p "$ext/lists"
+# Dev builds only (the emulator self-test): one harmless scriptlet filter for
+# example.com, so the self-test can check scriptlets end to end on a light
+# page. Release builds never contain it.
+if [ "${BACCHUS_DEV:-}" = "true" ]; then
+  echo 'example.com##+js(set-constant, bacchusScriptletProbe, true)' > "$ext/lists/bacchus-selftest.txt"
+else
+  rm -f "$ext/lists/bacchus-selftest.txt"
+fi
 # uBlock Origin's scriptlets (GPL-3.0) for ##+js() filters, from the same
 # uBO release as the bundled uBlock Origin engine.
 UBO_TAG=$(cat tool/ubo_version)

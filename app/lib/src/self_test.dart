@@ -118,10 +118,13 @@ const externalChecks = <(String, String)>[
 
 enum Stage { idle, page, strip, https, dark, scriptlets, done }
 
-const scriptletProbeUrl = 'https://www.youtube.com/';
+/// Dev builds add one scriptlet filter for example.com (see
+/// tool/build_shields.sh), so the check runs on a light page. In other
+/// builds the page has no scriptlets and the check is only informational.
+const scriptletProbeUrl = 'https://example.com/?bacchus_scriptlet=1';
 
-/// uBO scriptlets ran on YouTube (its CSP and Trusted Types are strict):
-/// from the Shields status after the page loaded.
+/// uBO scriptlets were registered and ran before the page's own scripts:
+/// from the Shields status after the probe page loaded.
 SelfTestResult checkScriptlets(Map<String, dynamic> status) {
   final inj = Map<String, dynamic>.from(
     status['injection'] as Map? ?? const {},
@@ -131,8 +134,8 @@ SelfTestResult checkScriptlets(Map<String, dynamic> status) {
   return SelfTestResult(
     'Shields',
     'scriptlets_run',
-    'Scriptlets run on YouTube (ad removal)',
-    ok ? TestStatus.pass : TestStatus.fail,
+    'Scriptlets run before page scripts (YouTube and anti-adblock fixes)',
+    ok ? TestStatus.pass : (kDevBuild ? TestStatus.fail : TestStatus.info),
     '${status['scriptlets'] ?? 0} scriptlets; injected ${inj['injected'] ?? 0}, refused ${inj['failed'] ?? 0}, '
         'hosts registered ${inj['registered'] ?? 0}${(inj['lastError'] ?? '') == '' ? '' : ', last error: ${inj['lastError']}'}',
   );
@@ -186,7 +189,7 @@ SelfTestResult checkDark(Map<String, dynamic> status) {
 /// 3. check the tracking-tagged link it follows,
 /// 4. load an http:// address and check it was upgraded,
 /// 5. force dark mode on, load a page and check Dark Reader darkened it,
-/// 6. load YouTube and check uBO's scriptlets ran there.
+/// 6. load the scriptlet probe page and check a scriptlet ran there.
 class SelfTestRun extends ChangeNotifier {
   SelfTestRun(
     this._browser, {
@@ -411,8 +414,7 @@ class SelfTestRun extends ChangeNotifier {
     _wasLoading = _browser.loading;
     if (!pageStopped || _stageChecked) return;
     final host = Uri.tryParse(_browser.url)?.host ?? '';
-    final want = stage == Stage.scriptlets ? 'youtube.com' : 'example.com';
-    if (!host.endsWith(want)) return;
+    if (!host.endsWith('example.com')) return;
     switch (stage) {
       case Stage.strip:
         _stageChecked = true;
@@ -438,8 +440,9 @@ class SelfTestRun extends ChangeNotifier {
           _browser.darkStatus();
         });
       case Stage.scriptlets:
+        if (!_browser.url.contains('bacchus_scriptlet=1')) return;
         _stageChecked = true;
-        Future<void>.delayed(const Duration(seconds: 4), () async {
+        Future<void>.delayed(const Duration(seconds: 2), () async {
           if (stage != Stage.scriptlets) return;
           final st = await shieldsStatus!();
           if (stage != Stage.scriptlets) return;

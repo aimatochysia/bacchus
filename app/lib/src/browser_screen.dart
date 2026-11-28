@@ -210,6 +210,49 @@ class _BrowserScreenState extends State<BrowserScreen> {
     });
   }
 
+  /// After the report (so a crash can't lose it): load YouTube, a heavy page
+  /// with many scriptlets, and log whether it finishes loading and what
+  /// Shields injected. tool/smoke.sh waits for BACCHUS_YT_END.
+  Future<void> _heavyPageCheck() async {
+    void log(String m) {
+      // ignore: avoid_print
+      print('BACCHUS_YT $m');
+    }
+
+    final start = DateTime.now();
+    final stopped = Completer<void>();
+    var wasLoading = false;
+    void listener() {
+      if (wasLoading && !_browser.loading && !stopped.isCompleted) {
+        stopped.complete();
+      }
+      wasLoading = _browser.loading;
+    }
+
+    _browser.addListener(listener);
+    try {
+      await _browser.load('https://www.youtube.com/');
+      await stopped.future.timeout(
+        const Duration(seconds: 90),
+        onTimeout: () => log('page still loading after 90 s'),
+      );
+      log(
+        'loaded ${_browser.url} after ${DateTime.now().difference(start).inSeconds} s',
+      );
+      await Future<void>.delayed(const Duration(seconds: 10));
+      final st = await _freshShieldsStatus();
+      log('injection ${st['injection']}');
+      log('blocked on page ${_browser.active?.blocked ?? 0}');
+    } on Object catch (e) {
+      log('error $e');
+    } finally {
+      _browser.removeListener(listener);
+      log('alive after ${DateTime.now().difference(start).inSeconds} s');
+      // ignore: avoid_print
+      print('BACCHUS_YT_END');
+    }
+  }
+
   /// Dev builds started by the emulator smoke test run the self-test by
   /// themselves and print the report to the log (tool/smoke.sh reads it).
   Future<void> _autoSelfTest() async {
@@ -232,6 +275,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       }
       // ignore: avoid_print
       print('BACCHUS_REPORT_END');
+      _heavyPageCheck();
     }
 
     _selfTest.addListener(done);

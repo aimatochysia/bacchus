@@ -14,7 +14,7 @@
 
 const UPDATE_EVERY_MS = 4 * 24 * 3600 * 1000;
 const DB_NAME = "bacchus-shields";
-const ENGINE_VERSION = browser.runtime.getManifest().version + "/2";
+const ENGINE_VERSION = browser.runtime.getManifest().version + "/3";
 
 let shields = null; // wasm_bindgen.Shields
 let enabled = true;
@@ -112,6 +112,14 @@ async function build(fromNetwork) {
     texts.push(text);
     trusted.push(l.trusted ? 1 : 0);
   }
+  // Dev builds only: the self-test's scriptlet filter (see tool/build_shields.sh).
+  try {
+    const t = await fetchText(browser.runtime.getURL("lists/bacchus-selftest.txt"));
+    if (t) {
+      texts.push(t);
+      trusted.push(0);
+    }
+  } catch (e) {}
   const s = wasm_bindgen.Shields.fromLists(texts, Uint8Array.from(trusted), await scriptlets());
   const bytes = s.serialize();
   const allNetwork = fromNetwork && Object.keys(errors).length === 0;

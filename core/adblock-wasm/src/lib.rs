@@ -296,15 +296,18 @@ mod tests {
         let res = std::fs::read_to_string(std::env::var("BACCHUS_SCRIPTLETS").unwrap()).unwrap();
         let list = std::fs::read_to_string(std::env::var("BACCHUS_LIST").unwrap()).unwrap();
         let s = Shields::from_lists(vec![list], vec![1], &res);
-        let c = s.cosmetic("https://www.youtube.com/watch?v=x");
+        let url =
+            std::env::var("BACCHUS_URL").unwrap_or("https://www.youtube.com/watch?v=x".into());
+        let c = s.cosmetic(&url);
         let v: serde_json::Value = serde_json::from_str(&c).unwrap();
         let js = v["injected_script"].as_str().unwrap();
         println!("{} scriptlets, {} bytes injected", s.scriptlets(), js.len());
         if let Ok(out) = std::env::var("BACCHUS_DUMP") {
             std::fs::write(out, js).unwrap();
         }
+        let want = std::env::var("BACCHUS_EXPECT").unwrap_or("jsonPrune".into());
         assert!(
-            js.contains("jsonPrune") || js.contains("json-prune"),
+            js.contains(&want) || js.contains("json-prune"),
             "{}",
             &js[..js.len().min(400)]
         );
