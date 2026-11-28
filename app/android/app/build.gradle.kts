@@ -34,7 +34,9 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-
+        // Dev builds (BACCHUS_DEV=true, emulator smoke test only) send Gecko's
+        // web console to logcat so extension errors show up in CI.
+        buildConfigField("boolean", "DEV", (System.getenv("BACCHUS_DEV") == "true").toString())
     }
 
     // Release signing comes from CI secrets (see docs/RELEASING.md). Without

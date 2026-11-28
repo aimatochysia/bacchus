@@ -30,7 +30,7 @@ device). Each keeps its own license.
 | uBlock filters (ads, privacy, badware, cookie notices) | github.com/uBlockOrigin/uAssets | GPL-3.0 |
 | AdGuard URL Tracking filter | filters.adtidy.org | GPL-3.0 |
 | Peter Lowe's ad and tracking server list | pgl.yoyo.org | Free to use, see the site's terms |
-| URLhaus | urlhaus.abuse.ch | CC0 |
+| URLhaus (domain list republished by malware-filter) | urlhaus.abuse.ch, gitlab.com/malware-filter | CC0 |
 | MalwareBazaar | bazaar.abuse.ch | CC0 |
 | Phishing Army | phishing.army | CC BY-NC 4.0 (non-commercial use; Bacchus is free) |
 

@@ -4,31 +4,101 @@
 
 "use strict";
 (() => {
-  if (typeof DarkReader === "undefined") return;
+  const isTop = window === window.top;
+  // What happened on this page, for the self-test (top frame only).
+  const state = {
+    probe: window.__bacchusDarkProbe === true,
+    loaded: typeof DarkReader !== "undefined",
+    asked: 0,
+    answered: 0,
+    on: false,
+    error: "",
+  };
+  // Messaging saved by probe.js before Dark Reader patched it.
+  const rt = window.__bacchusRuntime || {
+    sendMessage: (m) => browser.runtime.sendMessage(m),
+    addListener: (f) => browser.runtime.onMessage.addListener(f),
+  };
+  const log = (...a) => isTop && console.log("[bacchus-dark]", ...a);
+  log("content.js on", location.href, "probe", state.probe, "Dark Reader loaded", state.loaded);
+
+  function report() {
+    if (!isTop) return;
+    let bg = "";
+    try {
+      bg = getComputedStyle(document.documentElement).backgroundColor;
+      if (document.body) bg += " / " + getComputedStyle(document.body).backgroundColor;
+    } catch (e) {}
+    Promise.resolve(rt.sendMessage({
+        type: "status",
+        url: location.href,
+        probe: state.probe,
+        loaded: state.loaded,
+        asked: state.asked,
+        answered: state.answered,
+        on: state.on,
+        styles: document.querySelectorAll("style.darkreader").length,
+        bg,
+        error: state.error,
+      }))
+      .catch(() => {});
+  }
+
+  function fail(where, e) {
+    state.error = where + ": " + ((e && e.message) || String(e));
+    log("error", state.error, e && e.stack);
+    report();
+  }
+
+  if (!state.loaded) {
+    state.error = "Dark Reader script did not load";
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", report, { once: true });
+    else report();
+    return;
+  }
+
   // Dark Reader fetches cross-origin stylesheets to invert them.
-  DarkReader.setFetchMethod((url) => fetch(url, { credentials: "omit", referrerPolicy: "no-referrer" }));
-  let on = false;
+  try {
+    DarkReader.setFetchMethod((url) => fetch(url, { credentials: "omit", referrerPolicy: "no-referrer" }));
+  } catch (e) {
+    fail("setFetchMethod", e);
+  }
+
   function apply() {
     let top = location.href;
     try {
       top = window.top.location.href;
     } catch (e) {}
-    browser.runtime
-      .sendMessage({ type: "get", url: location.href, top })
+    state.asked++;
+    Promise.resolve(rt.sendMessage({ type: "get", url: location.href, top }))
       .then((s) => {
+        state.answered++;
+        log("settings", JSON.stringify(s));
         if (!s) return;
-        if (s.on) {
-          DarkReader.enable(s.theme);
-          on = true;
-        } else if (on) {
-          DarkReader.disable();
-          on = false;
+        try {
+          if (s.on) {
+            DarkReader.enable(s.theme);
+            state.on = true;
+          } else if (state.on) {
+            DarkReader.disable();
+            state.on = false;
+          }
+        } catch (e) {
+          fail(s.on ? "enable" : "disable", e);
+          return;
         }
+        // Let Dark Reader add its styles, then say how it went.
+        setTimeout(report, 1500);
       })
-      .catch(() => {});
+      .catch((e) => fail("get", e));
   }
-  apply();
-  browser.runtime.onMessage.addListener((m) => {
+  try {
+    apply();
+  } catch (e) {
+    fail("apply", e);
+  }
+  rt.addListener((m) => {
     if (m && m.type === "apply") apply();
+    if (m && m.type === "report") report();
   });
 })();

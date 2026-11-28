@@ -106,6 +106,13 @@ fn host_and_parents(host: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+/// A host from a domain-list or hosts-file line ("0.0.0.0 host"), lowercase.
+fn bare_host(line: &str) -> Option<String> {
+    let h = line.split_whitespace().last()?;
+    let h = h.trim_end_matches('.').to_ascii_lowercase();
+    (h.contains('.') && h != "0.0.0.0" && h != "127.0.0.1" && h != "localhost").then_some(h)
+}
+
 fn parse_hex32(s: &str) -> Option<[u8; 32]> {
     let s = s.trim();
     if s.len() != 64 {
@@ -145,31 +152,37 @@ impl Lists {
         }
     }
 
-    /// URLhaus plain-text URL list. Hosts serving several malware URLs are
-    /// also blocked as a whole; single URLs on big shared hosts are not.
+    /// URLhaus data, in either form:
+    /// - full URLs (abuse.ch's own text list): those URLs are blocked, and
+    ///   hosts serving several of them are blocked as a whole, while single
+    ///   URLs on big shared hosts are not;
+    /// - bare hosts or hosts-file lines (malware-filter's URLhaus domain
+    ///   list, which already leaves out shared hosts): blocked as a whole.
     fn set_urlhaus(&mut self, text: &str) {
         self.malware_urls.clear();
+        self.malware_hosts.clear();
         let mut per_host = std::collections::HashMap::<String, usize>::new();
         for l in lines(text) {
-            self.malware_urls.insert(normalize_url(l));
-            if let Some(h) = host_of(l) {
-                *per_host.entry(h).or_default() += 1;
+            if l.contains("://") {
+                self.malware_urls.insert(normalize_url(l));
+                if let Some(h) = host_of(l) {
+                    *per_host.entry(h).or_default() += 1;
+                }
+            } else if let Some(h) = bare_host(l) {
+                self.malware_hosts.insert(h);
             }
         }
-        self.malware_hosts = per_host
-            .into_iter()
-            .filter(|(_, n)| *n >= 3)
-            .map(|(h, _)| h)
-            .collect();
+        self.malware_hosts.extend(
+            per_host
+                .into_iter()
+                .filter(|(_, n)| *n >= 3)
+                .map(|(h, _)| h),
+        );
     }
 
     /// Domain list, one per line; hosts-file lines ("0.0.0.0 host") work too.
     fn set_phishing(&mut self, text: &str) {
-        self.phishing_hosts = lines(text)
-            .filter_map(|l| l.split_whitespace().last())
-            .map(|h| h.trim_end_matches('.').to_ascii_lowercase())
-            .filter(|h| h.contains('.') && h != "0.0.0.0" && h != "localhost")
-            .collect();
+        self.phishing_hosts = lines(text).filter_map(bare_host).collect();
     }
 
     /// Saves a freshly downloaded list to `dir` and loads it. MalwareBazaar
@@ -217,11 +230,11 @@ impl Lists {
             });
         }
         let host = host_of(url)?;
-        if self.malware_hosts.contains(&host) {
+        if let Some(h) = host_and_parents(&host).find(|h| self.malware_hosts.contains(*h)) {
             return Some(Verdict {
                 threat: Threat::Malware,
                 list: URLHAUS,
-                matched: host,
+                matched: h.to_string(),
             });
         }
         let found = host_and_parents(&host)
@@ -368,6 +381,31 @@ mod tests {
 
         let reloaded = Lists::load(d.path());
         assert_eq!(reloaded.counts(), l.counts());
+    }
+
+    #[test]
+    fn urlhaus_domain_list() {
+        // malware-filter's URLhaus domain list: bare hosts, comments, IPs.
+        let d = tempfile::tempdir().unwrap();
+        let mut l = Lists::load(d.path());
+        let c = l
+            .update(
+                d.path(),
+                URLHAUS,
+                "# Title: URLhaus domains\n# Updated: today\nmal.example\n0.0.0.0 drop.example\n203.0.113.9\n",
+            )
+            .unwrap();
+        assert_eq!((c.malware_urls, c.malware_hosts), (0, 3));
+        assert_eq!(
+            l.check_url("https://cdn.mal.example/a.zip")
+                .unwrap()
+                .matched,
+            "mal.example"
+        );
+        assert!(l.check_url("http://203.0.113.9:8080/bins/x").is_some());
+        assert!(l.check_url("https://drop.example/").is_some());
+        assert!(l.check_url("https://example.com/").is_none());
+        assert_eq!(Lists::load(d.path()).counts(), l.counts());
     }
 
     #[test]

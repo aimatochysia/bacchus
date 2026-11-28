@@ -50,17 +50,19 @@ const yes = (ok, detail) => [ok ? 'pass' : 'fail', detail];
 // ---------- Fingerprinting ----------
 const FP = 'Fingerprinting';
 async function fingerprinting() {
-  await check(FP, 'timezone', 'Timezone hidden (reports UTC)', () => {
+  // Firefox's resistFingerprinting reports Atlantic/Reykjavik (UTC+0, no
+  // daylight saving) since Firefox 128; older versions said UTC.
+  await check(FP, 'timezone', 'Timezone hidden (reports UTC+0)', () => {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const off = new Date().getTimezoneOffset();
-    return yes((tz === 'UTC' || tz === 'Etc/UTC') && off === 0, tz + ', offset ' + off);
+    return yes(['UTC', 'Etc/UTC', 'Atlantic/Reykjavik'].includes(tz) && off === 0, tz + ', offset ' + off);
   });
   await check(FP, 'date_string', 'Date strings show UTC', () => {
     const s = new Date(0).toString();
     return yes(/GMT\+0000|UTC/.test(s), s);
   });
   await check(FP, 'language', 'Language normalized to en-US', () =>
-    yes(navigator.languages.join(',') === 'en-US,en' && navigator.language === 'en-US',
+    yes(['en-US', 'en-US,en'].includes(navigator.languages.join(',')) && navigator.language === 'en-US',
         navigator.language + ' / ' + navigator.languages.join(',')));
   await check(FP, 'intl_locale', 'Intl locale normalized', () => {
     const l = Intl.NumberFormat().resolvedOptions().locale;
@@ -164,6 +166,8 @@ async function privacyApis() {
   });
   await check(PA, 'storage_quota', 'Storage quota', async () => {
     if (!navigator.storage || !navigator.storage.estimate) return ['info', 'unavailable'];
+    // This page is a data: URL (an opaque origin), which has no storage.
+    if (location.protocol === 'data:') return ['info', 'not measurable on this page (data: URL)'];
     const e = await navigator.storage.estimate();
     return ['info', Math.round(e.quota / 1048576) + ' MB quota'];
   });

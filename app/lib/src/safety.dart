@@ -32,33 +32,41 @@ class Verdict {
 }
 
 /// One downloadable list. Whole lists are fetched, so nothing about what the
-/// user visits or downloads is ever sent (docs/PLAN.md 3.7, 3.8).
+/// user visits or downloads is ever sent (docs/PLAN.md 3.7, 3.8). [urls] are
+/// mirrors of the same file, tried in order.
 class SafetyList {
-  const SafetyList(this.name, this.label, this.url);
+  const SafetyList(this.name, this.label, this.urls, {this.needsKey = false});
   final String name;
   final String label;
-  final String url;
+  final List<String> urls;
+
+  /// Only downloaded with the user's own abuse.ch Auth-Key.
+  final bool needsKey;
 }
 
+const _urlhausFile = 'urlhaus-filter-domains-online.txt';
+
 const safetyLists = [
-  SafetyList(
-    'urlhaus',
-    'URLhaus malware URLs',
-    'https://urlhaus.abuse.ch/downloads/text_online/',
-  ),
-  SafetyList(
-    'phishing',
-    'Phishing Army domains',
+  // abuse.ch's own URLhaus downloads now answer 410 without an account;
+  // malware-filter republishes the same data (CC0) as a domain list, with
+  // shared hosts like GitHub or Google Drive left out.
+  SafetyList('urlhaus', 'URLhaus malware domains', [
+    'https://malware-filter.gitlab.io/malware-filter/$_urlhausFile',
+    'https://curbengh.github.io/malware-filter/$_urlhausFile',
+    'https://malware-filter.pages.dev/$_urlhausFile',
+  ]),
+  SafetyList('phishing', 'Phishing Army domains', [
     'https://phishing.army/download/phishing_army_blocklist.txt',
-  ),
-  SafetyList(
-    'malwarebazaar',
-    'MalwareBazaar malware hashes',
+  ]),
+  SafetyList('malwarebazaar', 'MalwareBazaar malware hashes', [
     'https://bazaar.abuse.ch/export/txt/sha256/recent/',
-  ),
+  ], needsKey: true),
 ];
 
-typedef Fetcher = Future<({int status, String body})> Function(String url);
+typedef Fetcher = Future<({int status, String body})> Function(
+  String url, {
+  Map<String, String>? headers,
+});
 
 /// Local phishing/malware lists in the Rust core.
 class Safety extends ChangeNotifier {
@@ -136,8 +144,12 @@ class Safety extends ChangeNotifier {
 
   void allowHost(String host) => _bypass.add(host);
 
-  /// Downloads every list. Returns how many updated.
-  Future<int> update(Fetcher fetch) async {
+  /// Lists left out on purpose (no key), with the reason.
+  final Map<String, String> skipped = {};
+
+  /// Downloads every list. Returns how many updated. MalwareBazaar needs
+  /// [abuseKey] (the user's free abuse.ch Auth-Key) and is skipped without.
+  Future<int> update(Fetcher fetch, {String abuseKey = ''}) async {
     final core = _core;
     if (core == null || updating) return 0;
     updating = true;
@@ -145,17 +157,35 @@ class Safety extends ChangeNotifier {
     var ok = 0;
     try {
       for (final l in safetyLists) {
-        try {
-          final r = await fetch(l.url);
-          if (r.status != 200) throw 'HTTP ${r.status}';
-          if (r.body.trim().isEmpty) throw 'empty list';
-          _setCounts(
-            core.call('lists.update', {'name': l.name, 'text': r.body}),
-          );
+        if (l.needsKey && abuseKey.isEmpty) {
+          skipped[l.name] = 'needs an abuse.ch key';
           lastError.remove(l.name);
-          ok++;
-        } on Object catch (e) {
-          lastError[l.name] = '$e';
+          continue;
+        }
+        skipped.remove(l.name);
+        final errors = <String>[];
+        for (final url in l.urls) {
+          try {
+            final r = await fetch(
+              url,
+              headers: l.needsKey ? {'Auth-Key': abuseKey} : null,
+            );
+            if (r.status != 200) throw 'HTTP ${r.status}';
+            if (r.body.trim().isEmpty) throw 'empty list';
+            _setCounts(
+              core.call('lists.update', {'name': l.name, 'text': r.body}),
+            );
+            errors.clear();
+            ok++;
+            break;
+          } on Object catch (e) {
+            errors.add(l.urls.length > 1 ? '${Uri.parse(url).host}: $e' : '$e');
+          }
+        }
+        if (errors.isEmpty) {
+          lastError.remove(l.name);
+        } else {
+          lastError[l.name] = errors.join('; ');
         }
       }
     } finally {

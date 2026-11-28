@@ -116,15 +116,66 @@ const externalChecks = <(String, String)>[
   ('Ad blocking score', 'https://d3ward.github.io/toolz/adblock'),
 ];
 
-enum Stage { idle, page, strip, https, done }
+enum Stage { idle, page, strip, https, dark, done }
+
+const darkProbeUrl = 'https://example.com/?bacchus_dark=1';
+
+/// Dark mode check from the extension's status ([BrowserController.darkStatus]):
+/// the probe page must have Dark Reader running with its styles added.
+SelfTestResult checkDark(Map<String, dynamic> status) {
+  final pages = (status['pages'] as List? ?? const [])
+      .map((e) => Map<String, dynamic>.from(e as Map))
+      .where((p) => '${p['url']}'.contains('bacchus_dark=1'))
+      .toList();
+  final diag = status['diag'];
+  if (status['connected'] != true) {
+    return SelfTestResult(
+      'Dark mode',
+      'dark_page',
+      'Dark mode darkens a page',
+      TestStatus.fail,
+      'extension not connected: ${status['error'] ?? ''}',
+    );
+  }
+  if (pages.isEmpty) {
+    return SelfTestResult(
+      'Dark mode',
+      'dark_page',
+      'Dark mode darkens a page',
+      TestStatus.fail,
+      'the page never reported (content script not running?); enabled ${status['enabled']}, $diag',
+    );
+  }
+  final p = pages.last;
+  final styles = (p['styles'] as num?)?.toInt() ?? 0;
+  final err = '${p['error'] ?? ''}';
+  final ok = p['on'] == true && styles > 0 && err.isEmpty;
+  return SelfTestResult(
+    'Dark mode',
+    'dark_page',
+    'Dark mode darkens a page',
+    ok ? TestStatus.pass : TestStatus.fail,
+    'on ${p['on']}, $styles styles, background ${p['bg']}, asked ${p['asked']}/answered ${p['answered']}'
+        '${err.isEmpty ? '' : ', error: $err'}; $diag',
+  );
+}
 
 /// Drives the self-test in the real browser view and keeps a debug log:
 /// 1. load the bundled test page and collect its in-engine results,
 /// 2. check that its no-gesture popup was blocked and reported,
 /// 3. check the tracking-tagged link it follows,
-/// 4. load an http:// address and check it was upgraded.
+/// 4. load an http:// address and check it was upgraded,
+/// 5. force dark mode on, load a page and check Dark Reader darkened it.
 class SelfTestRun extends ChangeNotifier {
-  SelfTestRun(this._browser, {this.appChecks});
+  SelfTestRun(this._browser, {this.appChecks, this.forceDark, this.waitReady});
+
+  /// Waits until blocking is ready (the engine compiles its lists on the
+  /// first start), so the checks test it rather than the start-up.
+  final Future<String> Function()? waitReady;
+
+  /// Turns dark mode on for every site during the dark check (true), then
+  /// back to the user's settings (false).
+  final Future<void> Function(bool on)? forceDark;
 
   /// Checks of the app's own state (encrypted store, settings), run first.
   final List<SelfTestResult> Function()? appChecks;
@@ -161,7 +212,17 @@ class SelfTestRun extends ChangeNotifier {
     } on Object catch (e) {
       device = {'error': '$e'};
     }
+    // The dark mode extension connects a moment after the engine starts.
+    for (var i = 0; i < 10 && device['dark_connected'] == false; i++) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      try {
+        device = await _browser.deviceInfo();
+      } on Object {
+        break;
+      }
+    }
     _log('device $device');
+    if (waitReady != null) _log(await waitReady!());
     if (device.containsKey('dark_connected')) {
       final ok = device['dark_connected'] == true;
       final err = '${device['dark_error'] ?? ''}';
@@ -282,6 +343,11 @@ class SelfTestRun extends ChangeNotifier {
         _enter(Stage.https);
         _browser.load(httpsProbeUrl);
       case Stage.https:
+        if (forceDark == null) return _finish();
+        _enter(Stage.dark);
+        forceDark!(true).then((_) => _browser.load(darkProbeUrl));
+      case Stage.dark:
+        forceDark?.call(false);
         _finish();
       case Stage.idle:
       case Stage.done:
@@ -300,6 +366,20 @@ class SelfTestRun extends ChangeNotifier {
       case Stage.https:
         results.add(checkHttpsUpgrade(_browser.url));
         _advance();
+      case Stage.dark:
+        if (!_browser.url.contains('bacchus_dark=1')) return;
+        // Give Dark Reader time to add its styles, then ask what it did.
+        Future<void>.delayed(const Duration(seconds: 3), () {
+          if (stage != Stage.dark) return;
+          _browser.onDarkStatus = (st) {
+            if (stage != Stage.dark) return;
+            _browser.onDarkStatus = null;
+            _log('dark status $st');
+            results.add(checkDark(st));
+            _advance();
+          };
+          _browser.darkStatus();
+        });
       case Stage.page:
       case Stage.idle:
       case Stage.done:
@@ -309,6 +389,7 @@ class SelfTestRun extends ChangeNotifier {
 
   void _finish() {
     _browser.removeListener(_onBrowser);
+    _browser.onDarkStatus = null;
     _browser.onSelfTestReport = null;
     _browser.onEvent = null;
     _log(

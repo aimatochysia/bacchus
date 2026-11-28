@@ -4,14 +4,17 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #
 # Installs the APK on a connected device or emulator, starts it, and checks it
-# is still running 45 s later. Writes logcat and a screenshot to smoke/.
+# is still running 45 s later. A dev build (BACCHUS_DEV) then runs the privacy
+# self-test by itself; its report is saved to smoke/selftest.txt and printed.
+# Writes logcat and screenshots to smoke/.
 set -u
 apk=$1
 pkg=app.bacchus.browser
 mkdir -p smoke
 timeout 300 adb install -r "$apk" || { echo "::error::install failed"; exit 1; }
+timeout 20 adb logcat -G 16M || true
 timeout 20 adb logcat -c
-timeout 60 adb shell am start -W -n "$pkg/.MainActivity"
+timeout 60 adb shell am start -W -n "$pkg/.MainActivity" --ez bacchus_selftest true
 ok=1
 for i in $(seq 1 9); do
   sleep 5
@@ -26,6 +29,27 @@ grep -E "AndroidRuntime|FATAL|F DEBUG|F libc|Abort message|backtrace|#[0-9]{2} p
 # A Java crash in the app process counts even if Android restarted it.
 if grep -q "FATAL EXCEPTION.*" smoke/logcat.txt && grep -A2 "FATAL EXCEPTION" smoke/logcat.txt | grep -q "Process: $pkg"; then
   ok=0
+fi
+# Self-test (dev builds only): wait up to 8 minutes for the report.
+if [ "$ok" = 1 ]; then
+  for i in $(seq 1 96); do
+    if timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_REPORT_END"; then break; fi
+    if ! timeout 20 adb shell pidof "$pkg" >/dev/null; then ok=0; echo "process gone during the self-test"; break; fi
+    sleep 5
+  done
+  timeout 30 adb exec-out screencap -p > smoke/selftest.png || true
+  timeout 60 adb logcat -d -s flutter:I | sed -n 's/.*BACCHUS_REPORT \(.*\)$/\1/p' > smoke/selftest.txt || true
+  if [ -s smoke/selftest.txt ]; then
+    echo "---- self-test report ----"
+    cat smoke/selftest.txt
+    grep "^\[FAIL\]" smoke/selftest.txt | while read -r line; do echo "::warning::self-test $line"; done
+  else
+    echo "No self-test report (release build without BACCHUS_DEV, or it never finished)"
+  fi
+  timeout 60 adb logcat -d -v threadtime > smoke/logcat.txt || true
+  echo "---- web console (dev builds) ----"
+  grep -E "GeckoConsole|Console|bacchus-" smoke/logcat.txt | grep -v BACCHUS_REPORT | tail -n 200
+  if grep -A2 "FATAL EXCEPTION" smoke/logcat.txt | grep -q "Process: $pkg"; then ok=0; fi
 fi
 if [ "$ok" = 1 ]; then
   echo "App still running after 45 s"

@@ -2,6 +2,8 @@ name: Emulator smoke test
 
 # Installs a release build on an Android emulator, opens it, and checks the
 # app is still running after startup. Prints the crash log if it isn't.
+# The build is a dev build, so it then runs the privacy self-test on the real
+# engine and prints the report (smoke/selftest.txt in the artifact).
 
 on:
   pull_request:
@@ -18,7 +20,7 @@ jobs:
   smoke:
     name: Starts on an emulator
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v5
       - name: Enable KVM
@@ -58,10 +60,11 @@ jobs:
         working-directory: app
         env:
           BACCHUS_ABI: x86_64
+          BACCHUS_DEV: "true"
         run: |
           flutter --disable-analytics
           flutter pub get
-          flutter build apk --release --target-platform android-x64
+          flutter build apk --release --target-platform android-x64 --dart-define=BACCHUS_DEV=true
           cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/bacchus-x86_64.apk"
       - name: Run on emulator
         uses: reactivecircus/android-emulator-runner@v2

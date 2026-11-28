@@ -47,6 +47,6 @@ String siteKey(String url) {
 /// Text to show in the address bar for [url]: nothing for internal data: pages.
 String displayUrl(String url, {String? query}) {
   if (query != null) return query;
-  if (url.startsWith('data:')) return '';
+  if (url.startsWith('data:') || url == 'about:blank') return '';
   return url;
 }

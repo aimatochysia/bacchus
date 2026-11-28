@@ -311,7 +311,7 @@ class SettingsScreen extends StatelessWidget {
                 secondary: const Icon(Icons.gpp_good_outlined),
                 title: const Text('Update phishing and malware lists daily'),
                 subtitle: const Text(
-                  'Whole lists are downloaded from abuse.ch and Phishing Army; '
+                  'Whole lists are downloaded (URLhaus via malware-filter, Phishing Army); '
                   'pages and files are checked on this device only.',
                 ),
                 value: s.updateLists,
@@ -325,6 +325,32 @@ class SettingsScreen extends StatelessWidget {
                 subtitle: Text(_listsSummary()),
                 enabled: safety.available && !safety.updating,
                 onTap: onUpdateLists,
+              ),
+              ListTile(
+                leading: const Icon(Icons.fingerprint_outlined),
+                title: const Text('Known malware files (MalwareBazaar)'),
+                subtitle: Text(
+                  s.abuseChKey.isEmpty
+                      ? 'Off. Needs your own free abuse.ch Auth-Key. Tap to add it.'
+                      : 'abuse.ch key saved. Downloads are checked against recent malware hashes. Tap to remove the key.',
+                ),
+                onTap: () async {
+                  if (s.abuseChKey.isNotEmpty) {
+                    s.abuseChKey = '';
+                    return;
+                  }
+                  final key = await _askKey(
+                    context,
+                    title: 'abuse.ch Auth-Key',
+                    help:
+                        'Sign in at auth.abuse.ch (free) and copy your Auth-Key. '
+                        'It is stored encrypted on this device and only sent to abuse.ch '
+                        'when the hash list is downloaded.',
+                  );
+                  if (key == null || key.isEmpty) return;
+                  s.abuseChKey = key;
+                  onUpdateLists();
+                },
               ),
               SwitchListTile(
                 secondary: const Icon(Icons.travel_explore),
@@ -415,23 +441,27 @@ extension on SettingsScreen {
     final errs = safety.lastError.isEmpty
         ? ''
         : '\nLast error: ${safety.lastError.values.first}';
-    return '${c['phishing_hosts'] ?? 0} phishing domains, ${c['malware_urls'] ?? 0} malware URLs, '
+    return '${c['phishing_hosts'] ?? 0} phishing domains, '
+        '${(c['malware_hosts'] ?? 0) + (c['malware_urls'] ?? 0)} malware domains and URLs, '
         '${c['malware_hashes'] ?? 0} malware hashes; $when$errs';
   }
 
-  Future<String?> _askKey(BuildContext context) async {
+  Future<String?> _askKey(
+    BuildContext context, {
+    String title = 'VirusTotal API key',
+    String help =
+        'Create a free account at virustotal.com and copy your API key from your '
+        'profile. It is stored encrypted on this device.',
+  }) async {
     final ctl = TextEditingController();
     final key = await showDialog<String>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('VirusTotal API key'),
+        title: Text(title),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text(
-              'Create a free account at virustotal.com and copy your API key from your '
-              'profile. It is stored encrypted on this device.',
-            ),
+            Text(help),
             const SizedBox(height: 12),
             TextField(
               controller: ctl,

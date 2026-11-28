@@ -25,7 +25,8 @@ Apart from the sites you open, Bacchus only connects to:
 | Connection | When | What is sent |
 |---|---|---|
 | Filter lists (easylist.to, ublockorigin.github.io, secure.fanboy.co.nz, filters.adtidy.org, pgl.yoyo.org) | Every 4 days, or when you tap Update | A plain download request, no cookies |
-| Safety lists (urlhaus.abuse.ch, bazaar.abuse.ch, phishing.army) | Once a day (on by default, can be turned off in Settings) | A plain download request, no cookies |
+| Safety lists (URLhaus data from malware-filter.gitlab.io or its mirrors, phishing.army) | Once a day (on by default, can be turned off in Settings) | A plain download request, no cookies |
+| MalwareBazaar hash list (bazaar.abuse.ch) | Once a day, only if you added your own abuse.ch Auth-Key in Settings | The download request with your key |
 | Encrypted DNS (Quad9, dns.quad9.net) | For every site name looked up | The site name, encrypted. Quad9 is a non-profit that does not log IP addresses. |
 | VirusTotal | **Off by default.** Only after you turn it on and add your own API key | The SHA-256 hash of a downloaded file, never the file |
 
