@@ -364,7 +364,15 @@ class _BrowserScreenState extends State<BrowserScreen> {
         return t != null && t.url.contains(part) && !t.loading;
       }
 
-      if (!await until(() => loaded(ids[0], 'bacchus_tab=1'), 45)) {
+      // The tab's url is set as soon as it is asked for, so wait for the
+      // engine to report the page in its history too.
+      if (!await until(
+        () =>
+            loaded(ids[0], 'bacchus_tab=1') &&
+            (_browser.tab(ids[0])?.sessionState.contains('bacchus_tab=1') ??
+                false),
+        45,
+      )) {
         log('first page did not load');
       }
       log('first page ${_browser.tab(ids[0])?.url}');
