@@ -39,7 +39,7 @@ This document is the plan only. No code has been written yet.
   Android, and good privacy browsers already exist on other platforms.
 - Google Safe Browsing (decided: never on; see section 3.7 for the local alternative).
 - Acting as a system-wide Android Autofill provider for other apps (possible later).
-- Third-party WebExtension installs from addons.mozilla.org (possible later, see Q7).
+- Installing your own add-ons (decided: never; everything is built in).
 
 ---
 
@@ -198,11 +198,20 @@ If hiding a banner breaks a site (scroll locked, page greyed out), the shields p
 
 ### 3.1c Fingerprinting
 
-- Default: Gecko's fingerprinting protection (`fingerprintingProtection`), which randomizes
-  canvas reads and hides or normalizes high-entropy signals with little breakage.
-- "Strict" option: `privacy.resistFingerprinting` (same as Tor Browser's base): fixed
-  timezone UTC, rounded window size, spoofed hardware values. Stronger, breaks some sites;
-  can be turned off per site.
+- **Default: strict** (decided): `privacy.resistFingerprinting` (same base as Tor
+  Browser) plus Gecko's `fingerprintingProtection`. Every Bacchus user reports the same
+  timezone (UTC), screen/window size rounded to fixed steps, a generic user agent,
+  standard fonts, fixed hardware values (CPU cores, memory), randomized canvas reads, and
+  coarse timers.
+- Known side effects, and the fix for each:
+  - Times shown in UTC on sites that read the timezone from the browser (calendars,
+    booking, chat timestamps).
+  - Sites that pick a layout from the reported window size may show a slightly wrong
+    size or the desktop/mobile variant.
+  - Canvas-based sites (image editors, some captchas, maps) may show noise or fail.
+  - Some bot checks (Cloudflare, banking) may ask for extra verification.
+  - Fix: "Relax fingerprinting on this site" in the shields panel drops that site to the
+    lighter `fingerprintingProtection` mode only. Remembered per site.
 - Fingerprinting scripts on known lists are blocked outright by ETP.
 
 Filter lists are **downloaded from their publishers at runtime** (and on first launch),
@@ -335,6 +344,17 @@ Extras: "Burn on exit" setting, and per-site "Forget this site" in the shields p
 
 - Tab switcher with separate Normal and Private groups; private tabs are burned when the
   last one closes.
+- **Isolated private tabs** (decided): each private tab gets its own cookie and storage
+  jar (a separate Gecko container / `contextId` per tab), so two private tabs can't see
+  each other's logins or be linked by cookies. Closing a private tab deletes its jar.
+
+### 3.6a App lock
+
+**On by default** (decided). Opening Bacchus requires fingerprint/face (`BiometricPrompt`)
+or a PIN, set up during onboarding. Locks again after a configurable time in the
+background (default: immediately). While locked, the recents screen shows a blank
+thumbnail (`FLAG_SECURE`). The PIN is stored only as an Argon2id hash. Unlocking the app
+does not unlock the vault unless "Unlock vault with app lock" is enabled.
 - **Default search engine: Startpage** (decided). Others selectable: DuckDuckGo, Brave
   Search, Mojeek, custom.
   - Startpage needs no integration or API: it is a search URL, like any engine. We send
@@ -408,7 +428,8 @@ in RAM) and add little for typical downloads, so the plan is layered local check
    archives containing executables, and files whose real type doesn't match the extension
    (checked by magic bytes) get a clear warning before opening. APK installs always go
    through Android's own installer prompt.
-4. **Optional manual check: "Check with VirusTotal".** A button on a finished download
+4. **Optional manual check: "Check with VirusTotal"** (decided: off by default; enable
+   in Settings). A button on a finished download
    sends **only the SHA-256 hash** (not the file) to VirusTotal's API and shows how many
    of ~70 antivirus engines flagged it. This needs your own free VirusTotal API key
    (entered in Settings) and is never automatic. Uploading the file itself is not offered,
@@ -510,6 +531,7 @@ Mozilla GeckoView" in About is fine.
 - Rust vault crate with tests (KDF, encrypt/decrypt round-trip, tamper detection,
   password change, wrong password).
 - Setup / unlock / biometric unlock, auto-lock.
+- App lock (biometric + PIN to open Bacchus).
 - Save and fill via `Autocomplete.StorageDelegate`.
 - Vault UI, generator, encrypted export/import, CSV import/export.
 
@@ -535,17 +557,18 @@ Mozilla GeckoView" in About is fine.
 4. ~~**Safe Browsing.**~~ **Decided: always off**, replaced by local blocklists
    (section 3.7). Default search engine is Startpage, with queries kept in encrypted
    local history (section 3.6).
-5. **Fingerprinting.** Gecko's `resistFingerprinting` is strongest but breaks some sites
-   (time zone, canvas, window size). Use the lighter fingerprinting protection by
-   default and offer "strict" as an option?
+5. ~~**Fingerprinting.**~~ **Decided: strict on by default**, relax per site.
 6. **Popup "Allow once" for login popups.** If holding the request pending is not
    reliable, is deny-and-reopen acceptable (with "Trust site" recommended for sign-in
    flows)?
-7. **Extra extensions.** Should users be able to install their own add-ons later
-   (e.g. uBlock Origin), or keep Bacchus closed to built-ins only?
+7. ~~**Extra extensions.**~~ **Decided: built-in only.**
 8. ~~**Burn scope.**~~ **Decided: the vault (and bookmarks) are only deleted when their
    checkbox is ticked.**
 9. ~~**License.**~~ **Decided: MPL-2.0.**
-10. **VirusTotal button.** Keep the optional hash-only check (needs your own API key),
-    or drop it to stay 100% offline?
-11. **Name/branding and app id.** `app.bacchus.browser`? Icon?
+10. ~~**VirusTotal button.**~~ **Decided: optional, off by default.**
+11. ~~**Name/branding and app id.**~~ **Decided: `app.bacchus.browser`**, icon in
+    `assets/icon/bacchus.png` (pixel-art grapes; scale with nearest-neighbor for
+    launcher sizes).
+
+Remaining open items are technical and get settled by the M0 spikes: Q2 (Flutter vs
+native browser screen), Q3 (adblock placement), Q6 (popup opener handling).
