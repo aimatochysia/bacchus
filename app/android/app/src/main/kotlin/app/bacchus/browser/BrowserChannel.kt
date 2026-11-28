@@ -59,6 +59,9 @@ class BrowserChannel(
     private class Tab(val id: Int, val private: Boolean, val session: GeckoSession) {
         var url: String? = null
         var input: InputConnection? = null
+
+        /** Restored tab not opened yet: its saved state, applied on first use. */
+        var pendingState: String? = null
     }
 
     /** Built-in (Rust) keyboard instead of the system one (PLAN.md 3.9). */
@@ -159,7 +162,38 @@ class BrowserChannel(
             .password(m["password"] as? String ?: "")
             .build()
 
-    private fun newTab(private: Boolean): Tab {
+    /**
+     * A tab restored from a saved session. Only its session object exists
+     * until it is first selected or used, so restoring many tabs is cheap.
+     */
+    private fun restoredTab(state: String, url: String?): Tab {
+        val tab = newTab(private = false, open = false)
+        tab.pendingState = state
+        tab.url = url
+        return tab
+    }
+
+    /** Opens a lazily restored tab and applies its saved state. */
+    private fun ensureOpen(tab: Tab) {
+        if (tab.session.isOpen) return
+        tab.session.open(runtime)
+        val state = tab.pendingState
+        tab.pendingState = null
+        val restored = state?.let {
+            try {
+                GeckoSession.SessionState.fromString(it)
+            } catch (e: Exception) {
+                null
+            }
+        }
+        if (restored != null) {
+            tab.session.restoreState(restored)
+        } else {
+            tab.url?.takeIf { it.isNotBlank() }?.let { tab.session.loadUri(it) }
+        }
+    }
+
+    private fun newTab(private: Boolean, open: Boolean = true): Tab {
         val settings = GeckoSessionSettings.Builder()
             .usePrivateMode(private)
             .useTrackingProtection(true)
@@ -168,7 +202,7 @@ class BrowserChannel(
         val tab = Tab(nextId++, private, session)
         wire(tab)
         shields.attach(session) { count -> emit(tab, "onBlocked", count) }
-        session.open(runtime)
+        if (open) session.open(runtime)
         tabs[tab.id] = tab
         return tab
     }
@@ -227,6 +261,12 @@ class BrowserChannel(
 
             override fun onProgressChange(session: GeckoSession, progress: Int) =
                 emit(tab, "onProgress", progress)
+
+            // Back/forward history and scroll, for session restore. Private
+            // tabs are never saved.
+            override fun onSessionStateChange(session: GeckoSession, sessionState: GeckoSession.SessionState) {
+                if (!tab.private) emit(tab, "onSessionState", sessionState.toString())
+            }
         }
         s.navigationDelegate = object : GeckoSession.NavigationDelegate {
             // The address actually shown: after redirects, the https upgrade,
@@ -356,6 +396,7 @@ class BrowserChannel(
 
     private fun select(id: Int) {
         val tab = tabs[id] ?: return
+        ensureOpen(tab)
         selected = id
         view?.let { v ->
             if (v.session !== tab.session) {
@@ -389,14 +430,17 @@ class BrowserChannel(
     }
 
     private fun target(call: MethodCall): Tab? =
-        (call.argument<Int>("tab") ?: selected)?.let { tabs[it] }
+        (call.argument<Int>("tab") ?: selected)?.let { tabs[it] }?.also { ensureOpen(it) }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "newTab" -> {
-                val tab = newTab(call.argument<Boolean>("private") == true)
+                val private = call.argument<Boolean>("private") == true
+                val state = call.argument<String>("state")?.takeIf { it.isNotBlank() && !private }
+                val url = call.argument<String>("url")?.takeIf { it.isNotBlank() }
+                val tab = if (state != null) restoredTab(state, url) else newTab(private)
                 if (call.argument<Boolean>("select") != false) select(tab.id)
-                call.argument<String>("url")?.takeIf { it.isNotBlank() }?.let { tab.session.loadUri(it) }
+                if (state == null) url?.let { tab.session.loadUri(it) }
                 result.success(tab.id)
             }
             "closeTab" -> {

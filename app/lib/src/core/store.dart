@@ -44,8 +44,44 @@ class Bookmark {
       title.isNotEmpty ? title : (query != null ? 'Startpage: $query' : url);
 }
 
+/// A normal tab saved for session restore or the recently closed list.
+class SavedTab {
+  SavedTab(this.url, this.title, {this.state = '', this.closed});
+  final String url;
+  final String title;
+
+  /// The engine's opaque session state (back/forward history, scroll).
+  final String state;
+  final DateTime? closed;
+
+  factory SavedTab.fromJson(Map<String, dynamic> j) => SavedTab(
+    j['url'] as String? ?? '',
+    j['title'] as String? ?? '',
+    state: j['state'] as String? ?? '',
+    closed: (j['closed'] as int? ?? 0) == 0
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch((j['closed'] as int) * 1000),
+  );
+
+  Map<String, Object?> toJson() => {
+    'url': url,
+    'title': title,
+    if (state.isNotEmpty) 'state': state,
+  };
+
+  String get label => title.isNotEmpty ? title : url;
+}
+
+/// Saved open tabs and recently closed tabs (newest first).
+class SavedTabs {
+  SavedTabs(this.open, this.selected, this.closed);
+  final List<SavedTab> open;
+  final int selected;
+  final List<SavedTab> closed;
+}
+
 /// Typed access to the encrypted store in the Rust core (history, bookmarks,
-/// settings, per-site settings). The store key comes from the Android
+/// settings, per-site settings, saved tabs). The store key comes from the Android
 /// Keystore (DeviceKeys.kt) and is handed straight to Rust.
 class Store {
   Store(this._core);
@@ -127,5 +163,32 @@ class Store {
   void setPopupRule(String site, String rule) =>
       _core.call('store.set_popup_rule', {'site': site, 'rule': rule});
   void clearSites() => _core.call('store.clear_sites');
+  SavedTabs tabs() {
+    final m = Map<String, dynamic>.from(_core.call('store.tabs') as Map);
+    List<SavedTab> list(String k) => [
+      for (final t in (m[k] as List? ?? const []))
+        SavedTab.fromJson(Map<String, dynamic>.from(t as Map)),
+    ];
+    return SavedTabs(
+      list('open'),
+      (m['selected'] as int?) ?? 0,
+      list('closed'),
+    );
+  }
+
+  void setOpenTabs(List<SavedTab> open, int selected) =>
+      _core.call('store.set_open_tabs', {
+        'open': [for (final t in open) t.toJson()],
+        'selected': selected,
+      });
+  void addClosedTab(SavedTab tab) =>
+      _core.call('store.add_closed_tab', {'tab': tab.toJson()});
+  SavedTab takeClosedTab(int index) => SavedTab.fromJson(
+    Map<String, dynamic>.from(
+      _core.call('store.take_closed_tab', {'index': index}) as Map,
+    ),
+  );
+  void clearTabs() => _core.call('store.clear_tabs');
+  void clearClosedTabs() => _core.call('store.clear_closed_tabs');
   void wipe() => _core.call('store.wipe');
 }

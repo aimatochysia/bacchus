@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use bacchus_keyboard::{Action, Key, Keyboard};
 use bacchus_lists::Lists;
-use bacchus_store::{PopupRule, SiteSettings, Store};
+use bacchus_store::{PopupRule, SavedTab, SiteSettings, Store};
 use bacchus_vault::{KdfParams, NewLogin, Vault};
 use serde_json::{json, Value};
 
@@ -268,6 +268,30 @@ fn dispatch(method: &str, a: &Value) -> R {
             st.set_site(site, cur).map(|_| Value::Null).map_err(err)
         }),
         "store.clear_sites" => with_store(|st| st.clear_sites().map(|_| Value::Null).map_err(err)),
+        "store.tabs" => with_store(|st| Ok(json!(st.tabs()))),
+        "store.set_open_tabs" => with_store(|st| {
+            let open: Vec<SavedTab> =
+                serde_json::from_value(a.get("open").cloned().unwrap_or(json!([]))).map_err(err)?;
+            let selected = a.get("selected").and_then(Value::as_u64).unwrap_or(0) as usize;
+            st.set_open_tabs(open, selected)
+                .map(|_| Value::Null)
+                .map_err(err)
+        }),
+        "store.add_closed_tab" => with_store(|st| {
+            let tab: SavedTab =
+                serde_json::from_value(a.get("tab").cloned().unwrap_or(Value::Null))
+                    .map_err(err)?;
+            st.add_closed_tab(tab).map(|_| Value::Null).map_err(err)
+        }),
+        "store.take_closed_tab" => with_store(|st| {
+            st.take_closed_tab(u(a, "index")? as usize)
+                .map(|t| json!(t))
+                .map_err(err)
+        }),
+        "store.clear_tabs" => with_store(|st| st.clear_tabs().map(|_| Value::Null).map_err(err)),
+        "store.clear_closed_tabs" => {
+            with_store(|st| st.clear_closed_tabs().map(|_| Value::Null).map_err(err))
+        }
         "store.wipe" => with_store(|st| st.wipe().map(|_| Value::Null).map_err(err)),
 
         "lists.load" => {

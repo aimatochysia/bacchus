@@ -6,6 +6,7 @@
 # Installs the APK on a connected device or emulator, starts it, and checks it
 # is still running 45 s later. A dev build (BACCHUS_DEV) then runs the privacy
 # self-test by itself; its report is saved to smoke/selftest.txt and printed.
+# Then it checks session restore across a restart (smoke/tabs.txt).
 # Writes logcat and screenshots to smoke/.
 set -u
 apk=$1
@@ -50,8 +51,57 @@ if [ "$ok" = 1 ]; then
     echo "---- app threads and ANR ----"
     timeout 30 adb shell dumpsys activity processes "$pkg" | grep -iE "anr|notResponding|crashing" | head -20 || true
   fi
-  # Then a heavy page (YouTube) after the report, to catch freezes there.
+  # Session restore across a restart, then (in the restarted app) a heavy
+  # page, YouTube, which can overload the CI emulator, so it goes last.
   if [ -s smoke/selftest.txt ] && [ "$ok" = 1 ]; then
+    # Session restore: the app leaves 3 tabs open and saves them; kill it,
+    # start it again and check that the 3 tabs (and their history) are back.
+    for i in $(seq 1 30); do
+      if timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_TABS_SAVED"; then break; fi
+      if ! timeout 20 adb shell pidof "$pkg" >/dev/null; then ok=0; echo "process gone while saving tabs"; break; fi
+      sleep 5
+    done
+    echo "---- session restore ----"
+    timeout 60 adb logcat -d -s flutter:I | sed -n 's/.*BACCHUS_TABS \(.*\)$/\1/p' || true
+    timeout 60 adb logcat -d -v threadtime > smoke/logcat-before-restart.txt || true
+    crashlog() {
+      grep -E "AndroidRuntime|FATAL|F DEBUG|F libc|Abort message|#[0-9]{2} pc|Caused by|lowmemorykiller|am_kill|has died|Killing [0-9]+:$pkg|ANR in" "$1" \
+        | grep -v -E "chatty|GnssLocation" | tail -n 120
+    }
+    if ! grep -q "BACCHUS_TABS_SAVED" smoke/logcat-before-restart.txt; then
+      echo "---- no BACCHUS_TABS_SAVED: crash, kill and app log before the restart ----"
+      crashlog smoke/logcat-before-restart.txt
+      grep -E "flutter" smoke/logcat-before-restart.txt | tail -n 40
+    fi
+    timeout 20 adb shell am force-stop "$pkg"
+    for i in $(seq 1 12); do
+      timeout 20 adb shell pidof "$pkg" >/dev/null || break
+      sleep 5
+    done
+    timeout 20 adb logcat -c
+    timeout 60 adb shell am start -W -n "$pkg/.MainActivity" --ez bacchus_tabs_check true
+    for i in $(seq 1 30); do
+      if timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_TABS_END"; then break; fi
+      if ! timeout 20 adb shell pidof "$pkg" >/dev/null; then ok=0; echo "process gone after the restart"; break; fi
+      sleep 5
+    done
+    timeout 60 adb logcat -d -s flutter:I | sed -n 's/.*BACCHUS_TABS \(.*\)$/\1/p' > smoke/tabs.txt || true
+    cat smoke/tabs.txt
+    timeout 60 adb logcat -d -v threadtime > smoke/logcat-after-restart.txt || true
+    if ! grep -q "BACCHUS_TABS_END" smoke/logcat-after-restart.txt; then
+      echo "---- no BACCHUS_TABS_END: crash, kill and app log after the restart ----"
+      crashlog smoke/logcat-after-restart.txt
+      grep -E "flutter|Gecko" smoke/logcat-after-restart.txt | tail -n 80
+    fi
+    timeout 30 adb exec-out screencap -p > smoke/restored.png || true
+    if ! grep -qx "restored 3" smoke/tabs.txt; then
+      ok=0; echo "::error::session restore: expected 3 tabs back after the restart"
+    fi
+    if ! grep -qx "back true" smoke/tabs.txt; then
+      ok=0; echo "::error::session restore: the restored tab lost its back history"
+    fi
+  fi
+  if [ "$ok" = 1 ] && grep -q "BACCHUS_TABS_END" smoke/logcat-after-restart.txt; then
     for i in $(seq 1 18); do
       if timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_YT_END"; then break; fi
       if ! timeout 20 adb shell pidof "$pkg" >/dev/null; then ok=0; echo "process gone on YouTube"; break; fi

@@ -23,7 +23,11 @@ class SettingsScreen extends StatelessWidget {
     this.onKeyboardChanged,
     this.onSelfTest,
     this.onBlockingEngine,
+    this.onBurnOnExitChanged,
   });
+
+  /// Called after "Burn when leaving Bacchus" was switched.
+  final VoidCallback? onBurnOnExitChanged;
 
   /// Switches the blocking engine; returns an error message on failure.
   final Future<String?> Function(String engine)? onBlockingEngine;
@@ -161,6 +165,41 @@ class SettingsScreen extends StatelessWidget {
                   value: s.startpagePost,
                   onChanged: (v) => s.startpagePost = v,
                 ),
+              section('Tabs'),
+              SwitchListTile(
+                secondary: const Icon(Icons.restore),
+                title: const Text('Restore tabs when Bacchus opens'),
+                subtitle: const Text(
+                  'Normal tabs come back with their back and forward history. '
+                  'Private tabs never do.',
+                ),
+                value: s.restoreTabs,
+                onChanged: s.burnOnExit ? null : (v) => s.restoreTabs = v,
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.history_toggle_off),
+                title: const Text('Keep recently closed tabs after restart'),
+                subtitle: const Text(
+                  'The last 25 closed normal tabs, in the tabs screen and with Ctrl+Shift+T. '
+                  'Off: the list is forgotten when Bacchus closes.',
+                ),
+                value: s.keepClosedTabs,
+                onChanged: s.burnOnExit ? null : (v) => s.keepClosedTabs = v,
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.local_fire_department_outlined),
+                title: const Text('Burn when leaving Bacchus'),
+                subtitle: const Text(
+                  'Swiping Bacchus away from recent apps deletes cookies, site data and cache at once. '
+                  'History, tabs, site settings and downloads go when Bacchus next opens, '
+                  'so every start is a clean one. Bookmarks, passwords and settings stay.',
+                ),
+                value: s.burnOnExit,
+                onChanged: (v) {
+                  s.burnOnExit = v;
+                  onBurnOnExitChanged?.call();
+                },
+              ),
               section('History'),
               SwitchListTile(
                 secondary: const Icon(Icons.history),
