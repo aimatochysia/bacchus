@@ -31,11 +31,6 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
 
-        // CI builds one APK per ABI. GeckoView and the Rust core ship native
-        // libraries for every ABI, so filter them to the one being built.
-        System.getenv("BACCHUS_ABI")?.takeIf { it.isNotBlank() }?.let { abi ->
-            ndk { abiFilters += abi }
-        }
     }
 
     // Release signing comes from CI secrets (see docs/RELEASING.md). Without
@@ -55,6 +50,21 @@ android {
                 enableV1Signing = false
                 enableV2Signing = true
                 enableV3Signing = true
+            }
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // Compress native libraries: Gecko's libxul is ~130 MB uncompressed.
+            useLegacyPackaging = true
+            // CI builds one APK per ABI (BACCHUS_ABI). GeckoView ships libraries
+            // for every ABI, so drop the others.
+            val abi = System.getenv("BACCHUS_ABI")
+            if (!abi.isNullOrBlank()) {
+                listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+                    .filter { it != abi }
+                    .forEach { excludes += "lib/$it/**" }
             }
         }
     }

@@ -72,6 +72,8 @@ jobs:
           flutter build apk --release --target-platform android-arm64 \
             --build-name "0.0.0-dev.${{ github.run_number }}" \
             --build-number "${{ github.run_number }}"
+          ls -la build/app/outputs/flutter-apk/
+          unzip -l build/app/outputs/flutter-apk/app-release.apk | grep '\.so$' | awk '{print $1, $4}'
           mv build/app/outputs/flutter-apk/app-release.apk "bacchus-dev-${{ github.run_number }}-arm64-v8a.apk"
       - name: Show resolved GeckoView version
         working-directory: app/android
@@ -83,7 +85,7 @@ jobs:
           aar=$(find ~/.gradle/caches -name 'geckoview-161*.aar' | head -n1)
           mkdir -p /tmp/gv && unzip -q -o "$aar" classes.jar -d /tmp/gv
           for c in 'org.mozilla.geckoview.ContentBlocking$Settings$Builder' 'org.mozilla.geckoview.GeckoRuntimeSettings$Builder' 'org.mozilla.geckoview.ContentBlocking'; do
-            javap -cp /tmp/gv/classes.jar "$c" | grep -iE 'cookieBanner|fingerprint|Banner|resist|queryParameter|class'
+            javap -cp /tmp/gv/classes.jar "$c" | grep -iE 'cookieBanner|fingerprint|resist|configFile|Pref' || true
           done
       - uses: actions/upload-artifact@v4
         with:
