@@ -72,6 +72,11 @@ class AppSettings extends ChangeNotifier {
   bool get newTabPage => _bool('new_tab_page', true);
   set newTabPage(bool v) => _set('new_tab_page', '$v');
 
+  /// Pages load as desktop sites unless a site was switched back
+  /// (suits a tablet).
+  bool get alwaysDesktop => _bool('always_desktop', false);
+  set alwaysDesktop(bool v) => _set('always_desktop', '$v');
+
   /// Pull down to reload: how far to pull, in dp (0 = off).
   static const pullDistances = {
     0: 'Off',

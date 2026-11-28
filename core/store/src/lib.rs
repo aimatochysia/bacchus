@@ -105,6 +105,12 @@ pub struct SiteSettings {
     /// Show cookie banners (cosmetic hiding off) on this site.
     #[serde(default)]
     pub show_cookie_banners: bool,
+    /// Page zoom in percent, kept per main domain (None = 100 %).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<u16>,
+    /// Desktop site, kept per main domain (None = follow the app setting).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop: Option<bool>,
 }
 
 impl SiteSettings {
@@ -792,5 +798,39 @@ mod tests {
         assert_eq!(s.tabs().open.len(), 2);
         s.clear_tabs().unwrap();
         assert!(s.tabs().open.is_empty());
+    }
+
+    #[test]
+    fn zoom_and_desktop_per_site() {
+        let (_d, p) = tmp();
+        let key = new_key();
+        {
+            let mut s = Store::open(&p, &key).unwrap();
+            let mut yt = s.site("https://youtube.com");
+            yt.zoom = Some(150);
+            yt.desktop = Some(true);
+            s.set_site("https://youtube.com", yt).unwrap();
+            // Settings sent from Dart without the new fields keep defaults.
+            let old: SiteSettings = serde_json::from_str(r#"{"shields_off":true}"#).unwrap();
+            assert_eq!(old.zoom, None);
+            assert_eq!(old.desktop, None);
+        }
+        let mut s = Store::open(&p, &key).unwrap();
+        let yt = s.site("https://youtube.com");
+        assert_eq!(yt.zoom, Some(150), "survives a restart");
+        assert_eq!(yt.desktop, Some(true));
+        let json = serde_json::to_value(&yt).unwrap();
+        assert_eq!(json["zoom"], 150);
+        // Back to defaults: the entry goes away.
+        let mut back = yt.clone();
+        back.zoom = None;
+        back.desktop = None;
+        s.set_site("https://youtube.com", back).unwrap();
+        assert!(s.sites().is_empty());
+        let mut z = SiteSettings::default();
+        z.zoom = Some(80);
+        s.set_site("https://a.example", z).unwrap();
+        s.clear_sites().unwrap();
+        assert!(s.sites().is_empty(), "burn clears zoom levels");
     }
 }

@@ -15,6 +15,7 @@ anything from the app.
 | App lock PIN | App storage | Only a salted Argon2id hash |
 | Cookies, site storage, cache | Browser engine storage | Cookies are isolated per site. Private tabs keep nothing after they close. The disk cache is off. |
 | Downloads | Your Downloads folder, once you save them | Checked on the phone before saving |
+| Zoom levels and desktop-site choices, per main domain (normal tabs only) | App storage, in the same encrypted store | Private tabs use them but never save their own; theirs are forgotten when the last private tab closes. Burn and "Forget this site" clear them. |
 | Pages saved as PDF | Where you choose to save them | Made on the phone. The temporary copy in app storage is deleted as soon as it is saved or the save is cancelled. |
 
 Android's app backup is turned off, so none of this is copied to Google's cloud. "Burn"

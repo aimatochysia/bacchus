@@ -5,8 +5,11 @@
 // Bacchus Dark Mode. The app sends the config over the "bacchus" port:
 //   {type: "config", enabled, brightness, contrast, sepia, grayscale, sites: {site: bool}}
 // `sites` overrides `enabled` per site (scheme://host without www.).
+// The same config carries the page zoom per main domain, in percent:
+//   zoom: {domain: percent}, privateZoom: {domain: percent} (private tabs,
+//   never saved by the app).
 "use strict";
-let config = { enabled: false, brightness: 100, contrast: 100, sepia: 0, grayscale: 0, sites: {} };
+let config = { enabled: false, brightness: 100, contrast: 100, sepia: 0, grayscale: 0, sites: {}, zoom: {}, privateZoom: {} };
 let port = null;
 
 function siteKey(url) {
@@ -19,11 +22,34 @@ function siteKey(url) {
   }
 }
 
-function settingsFor(url) {
+// Main domain, as the app keys it (url_input.dart mainDomain).
+const TWO_LEVEL = /\.(co|com|net|org|gov|ac|edu|or|ne|go)\.[a-z]{2}$/;
+function mainDomain(url) {
+  let host = "";
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch (e) {
+    return "";
+  }
+  if (/^[\d.]+$/.test(host) || host.includes(":") || host.startsWith("[")) return host.replace(/^\[|\]$/g, "");
+  const parts = host.split(".");
+  const keep = TWO_LEVEL.test(host) ? 3 : 2;
+  return parts.length <= keep ? host : parts.slice(parts.length - keep).join(".");
+}
+
+function zoomFor(url, incognito) {
+  const d = mainDomain(url);
+  const has = (o) => o && Object.prototype.hasOwnProperty.call(o, d);
+  if (incognito && has(config.privateZoom)) return config.privateZoom[d];
+  return has(config.zoom) ? config.zoom[d] : 100;
+}
+
+function settingsFor(url, incognito) {
   const site = siteKey(url);
   const on = Object.prototype.hasOwnProperty.call(config.sites, site) ? !!config.sites[site] : !!config.enabled;
   return {
     on,
+    zoom: zoomFor(url, incognito),
     theme: {
       brightness: config.brightness,
       contrast: config.contrast,
@@ -91,6 +117,8 @@ function connect() {
     if (m && m.type === "config") {
       config = Object.assign(config, m);
       config.sites = m.sites || {};
+      config.zoom = m.zoom || {};
+      config.privateZoom = m.privateZoom || {};
       broadcast();
     } else if (m && m.type === "status?") {
       // Ask every page for a fresh report, then answer.
@@ -110,7 +138,7 @@ console.log("[bacchus-dark] background started");
 browser.runtime.onMessage.addListener((m, sender) => {
   if (m && m.type === "get") {
     const url = m.top || (sender.tab && sender.tab.url) || m.url;
-    return Promise.resolve(settingsFor(url));
+    return Promise.resolve(settingsFor(url, !!(sender.tab && sender.tab.incognito)));
   }
   if (m && m.type === "status") {
     console.log("[bacchus-dark] page status", JSON.stringify(m));

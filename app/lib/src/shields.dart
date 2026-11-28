@@ -34,6 +34,10 @@ class ShieldsController extends ChangeNotifier {
 
   Map<String, dynamic> status = const {};
 
+  /// More settings for the dark mode extension, which also applies the page
+  /// zoom (see SitePrefs.extensionConfig).
+  Map<String, Object?> Function()? darkExtra;
+
   /// Hosts exempted from strict fingerprinting protection, as the engine
   /// started with. Changes need a restart.
   List<String> rfpAtStart = const [];
@@ -132,6 +136,7 @@ class ShieldsController extends ChangeNotifier {
         'sepia': s?.darkSepia ?? 0,
         'grayscale': 0,
         'sites': sites,
+        ...?darkExtra?.call(),
       });
     } on Object {
       // No engine (host tests).

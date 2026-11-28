@@ -62,6 +62,10 @@ class MainActivity : FlutterFragmentActivity() {
             KeyEvent.KEYCODE_D -> if (shift) null else "bookmark"
             in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_8 -> if (shift) null else "tab${e.keyCode - KeyEvent.KEYCODE_0}"
             KeyEvent.KEYCODE_9 -> if (shift) null else "tabLast"
+            // Page zoom: Ctrl+plus (also Ctrl+= and Ctrl+Shift+=), Ctrl+minus, Ctrl+0.
+            KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_NUMPAD_ADD -> "zoomIn"
+            KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_NUMPAD_SUBTRACT -> if (shift) null else "zoomOut"
+            KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_NUMPAD_0 -> if (shift) null else "zoomReset"
             else -> null
         }
     }
