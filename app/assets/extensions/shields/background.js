@@ -217,7 +217,21 @@ function connect() {
     port = null;
     return;
   }
+  // If the app wasn't listening yet when we connected, its config never
+  // comes: try again until it does.
+  const mine = port;
+  let answered = false;
+  setTimeout(() => {
+    if (!answered && port === mine) {
+      try {
+        mine.disconnect();
+      } catch (e) {}
+      port = null;
+      connect();
+    }
+  }, 3000);
   port.onMessage.addListener((m) => {
+    answered = true;
     if (!m || typeof m !== "object") return;
     if (m.type === "config") {
       enabled = m.enabled !== false;
