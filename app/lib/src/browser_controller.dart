@@ -42,8 +42,11 @@ class TabState {
   /// session restore. Never set for private tabs.
   String sessionState = '';
 
+  /// Nothing loaded yet: the new tab page shows instead of a web page.
+  bool get blank => (url.isEmpty || url == 'about:blank') && query == null;
+
   String get label =>
-      title.isNotEmpty ? title : (url.isEmpty ? 'New tab' : url);
+      title.isNotEmpty && !blank ? title : (blank ? 'New tab' : url);
 }
 
 /// Dart side of the `bacchus/browser` channel (BrowserChannel.kt): tabs and
@@ -111,6 +114,9 @@ class BrowserController extends ChangeNotifier {
 
   /// A tab's session state changed (back/forward history, scroll).
   void Function(TabState tab)? onSessionState;
+
+  /// More requests were blocked in a tab (for the daily count).
+  void Function(TabState tab, int more)? onBlockedMore;
 
   /// Download events (onDownloadStart/Progress/Done/Failed) with their data.
   void Function(String event, Map<String, dynamic> data)? onDownload;
@@ -373,7 +379,11 @@ class BrowserController extends ChangeNotifier {
       case 'onKeyboard':
         t.keyboard = value as bool;
       case 'onBlocked':
-        t.blocked = value as int;
+        final n = value as int;
+        // The count starts again with each page.
+        final more = n >= t.blocked ? n - t.blocked : n;
+        t.blocked = n;
+        if (more > 0) onBlockedMore?.call(t, more);
       case 'onTitle':
         t.title = value as String;
       case 'onPopupBlocked':

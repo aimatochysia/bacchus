@@ -165,7 +165,46 @@ class SettingsScreen extends StatelessWidget {
                   value: s.startpagePost,
                   onChanged: (v) => s.startpagePost = v,
                 ),
+              ListTile(
+                leading: const Icon(Icons.format_list_numbered),
+                title: const Text('Number of suggestions'),
+                subtitle: const Text(
+                  'From your bookmarks and history, ranked on the phone by how '
+                  'often and how recently you opened a page. Nothing is sent '
+                  'to a search engine as you type.',
+                ),
+                trailing: DropdownButton<int>(
+                  value: s.suggestionCount,
+                  items: [
+                    for (var i = 1; i <= 5; i++)
+                      DropdownMenuItem(value: i, child: Text('$i')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) s.suggestionCount = v;
+                  },
+                ),
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.keyboard_tab),
+                title: const Text('Complete addresses as you type'),
+                subtitle: const Text(
+                  'Typing "y" fills in a site you often open, like youtube.com. '
+                  'Enter goes there; keep typing or delete to ignore it.',
+                ),
+                value: s.inlineComplete,
+                onChanged: (v) => s.inlineComplete = v,
+              ),
               section('Tabs'),
+              SwitchListTile(
+                secondary: const Icon(Icons.dashboard_outlined),
+                title: const Text('New tabs open on the Bacchus page'),
+                subtitle: Text(
+                  'Your most visited sites, pinned bookmarks and today\'s '
+                  'blocked-tracker count. Off: ${s.searchEngine.label}\'s home page.',
+                ),
+                value: s.newTabPage,
+                onChanged: (v) => s.newTabPage = v,
+              ),
               SwitchListTile(
                 secondary: const Icon(Icons.restore),
                 title: const Text('Restore tabs when Bacchus opens'),

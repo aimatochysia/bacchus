@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Bacchus Dark Mode",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Built-in dark mode for every site, using Dark Reader 4.9.135 (MIT).",
   "browser_specific_settings": {
     "gecko": {

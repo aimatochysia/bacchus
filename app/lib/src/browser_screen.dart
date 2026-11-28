@@ -10,6 +10,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'address_suggest.dart';
 import 'app_lock.dart';
 import 'app_settings.dart';
 import 'auth.dart';
@@ -22,6 +23,7 @@ import 'downloads.dart';
 import 'downloads_sheet.dart';
 import 'keyboard.dart';
 import 'library_screen.dart';
+import 'new_tab_page.dart';
 import 'popup_chip.dart';
 import 'popup_policy.dart';
 import 'safety.dart';
@@ -206,6 +208,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
       setState(() {});
     });
     _browser.onPhysicalKeyboard = _onPhysicalKeyboard;
+    _browser.onBlockedMore = (t, n) {
+      if (!_selfTest.running) _blockedToday.add(n);
+    };
+    _suggest.addListener(_onSuggest);
     _shields.pushDark();
     _startTabs().then((_) async {
       await _updateListsIfDue();
@@ -214,7 +220,30 @@ class _BrowserScreenState extends State<BrowserScreen> {
     WidgetsBinding.instance.addObserver(_lifecycle);
   }
 
-  late final _lifecycle = _Lifecycle(() => _session.flush());
+  late final _lifecycle = _Lifecycle(() {
+    _session.flush();
+    _blockedToday.flush();
+  });
+
+  late final AddressSuggest _suggest = AddressSuggest(
+    controller: _address,
+    focus: _addressFocus,
+    store: _store,
+    settings: _settings,
+  );
+  late final BlockedToday _blockedToday = BlockedToday(_settings);
+
+  void _onSuggest() {
+    if (mounted) setState(() {});
+  }
+
+  /// URL new tabs load: none (the new tab page) or the search engine home.
+  String? get _newTabUrl => _settings.newTabPage ? null : _settings.homeUrl;
+
+  void _openSuggestion(Suggestion s) {
+    _addressFocus.unfocus();
+    _open(s.url, s.query);
+  }
 
   /// First tabs: with "Burn when leaving" on, every start is a clean one;
   /// otherwise the saved tabs come back (or one fresh tab).
@@ -265,7 +294,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
     final stopped = Completer<void>();
     var wasLoading = false;
     void listener() {
-      if (wasLoading && !_browser.loading && !stopped.isCompleted) {
+      // Only YouTube's own load counts (a restored tab may still be loading).
+      if (wasLoading &&
+          !_browser.loading &&
+          _browser.url.contains('youtube.com') &&
+          !stopped.isCompleted) {
         stopped.complete();
       }
       wasLoading = _browser.loading;
@@ -331,7 +364,15 @@ class _BrowserScreenState extends State<BrowserScreen> {
         return t != null && t.url.contains(part) && !t.loading;
       }
 
-      if (!await until(() => loaded(ids[0], 'bacchus_tab=1'), 45)) {
+      // The tab's url is set as soon as it is asked for, so wait for the
+      // engine to report the page in its history too.
+      if (!await until(
+        () =>
+            loaded(ids[0], 'bacchus_tab=1') &&
+            (_browser.tab(ids[0])?.sessionState.contains('bacchus_tab=1') ??
+                false),
+        45,
+      )) {
         log('first page did not load');
       }
       log('first page ${_browser.tab(ids[0])?.url}');
@@ -339,13 +380,16 @@ class _BrowserScreenState extends State<BrowserScreen> {
       if (!await until(() => loaded(ids[0], 'bacchus_tab=1b'), 45)) {
         log('second page did not load');
       }
-      if (!await until(
-        () =>
-            _browser.tab(ids[0])?.sessionState.contains('bacchus_tab=1b') ??
-            false,
-        20,
-      )) {
-        log('no session state for the first tab');
+      // The saved state must hold both pages (the engine can report a
+      // partial state while a load is still settling).
+      bool both() {
+        final st = _browser.tab(ids[0])?.sessionState ?? '';
+        return st.contains('bacchus_tab=1b') &&
+            RegExp(r'bacchus_tab=1(?!b)').hasMatch(st);
+      }
+
+      if (!await until(both, 30)) {
+        log('session state of the first tab is missing a page');
       }
       log('state ${_browser.tab(ids[0])?.sessionState.length ?? 0} chars');
       await _browser.selectTab(ids[0]);
@@ -754,6 +798,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     await step('engine', _browser.burn);
     // Burn closes tabs without them counting as "recently closed".
     await step('tabs', _session.clear);
+    await step('blocked count', _blockedToday.clear);
     final store = _store;
     if (store != null) {
       await step('history', store.clearHistory);
@@ -794,7 +839,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     if (_browser.tabs.isNotEmpty || _openingTab) return;
     _openingTab = true;
     try {
-      await _browser.newTab(url: _settings.homeUrl);
+      await _browser.newTab(url: _newTabUrl);
     } on Object {
       // No engine (tests on the host): stay empty.
     } finally {
@@ -967,6 +1012,40 @@ class _BrowserScreenState extends State<BrowserScreen> {
         );
       } on Object catch (e) {
         out.add(r('session', 'Session restore', false, '$e'));
+      }
+      try {
+        final sw = Stopwatch()..start();
+        final n = store.suggest('a', limit: 5).length;
+        store.complete('a');
+        sw.stop();
+        out.add(
+          r(
+            'suggest_local',
+            'Address suggestions ranked on the phone',
+            true,
+            '$n match(es) for "a" in ${sw.elapsedMilliseconds} ms from the encrypted store, '
+                'no network; ${_settings.suggestionCount} shown, inline ${_settings.inlineComplete}',
+          ),
+        );
+        out.add(
+          r(
+            'new_tab',
+            'New tab page',
+            true,
+            'on ${_settings.newTabPage}, ${store.topSites().length} tile(s), '
+                '${_blockedToday.count} blocked today',
+            info: true,
+          ),
+        );
+      } on Object catch (e) {
+        out.add(
+          r(
+            'suggest_local',
+            'Address suggestions ranked on the phone',
+            false,
+            '$e',
+          ),
+        );
       }
     }
     out.add(
@@ -1242,7 +1321,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   }
 
   void _newTab({required bool private}) {
-    _browser.newTab(url: _settings.homeUrl, private: private);
+    _browser.newTab(url: _newTabUrl, private: private);
   }
 
   Bookmark? _currentBookmark() {
@@ -1349,6 +1428,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
     WidgetsBinding.instance.removeObserver(_lifecycle);
     _session.flush();
     _session.dispose();
+    _suggest.removeListener(_onSuggest);
+    _suggest.dispose();
+    _blockedToday.dispose();
     _chipTimer?.cancel();
     _selfTest.dispose();
     _browser.removeListener(_onBrowserChanged);
@@ -1410,6 +1492,26 @@ class _BrowserScreenState extends State<BrowserScreen> {
               child: Stack(
                 children: [
                   const Positioned.fill(child: _GeckoView()),
+                  if (_browser.active case final t?
+                      when t.blank && !t.loading && blocked == null)
+                    Positioned.fill(
+                      child: NewTabPage(
+                        key: ValueKey('ntp-${t.id}'),
+                        store: _store,
+                        private: t.private,
+                        blocked: _blockedToday,
+                        searchHint:
+                            'Search ${_settings.searchEngine.label} or type an address',
+                        onSearch: () {
+                          _addressFocus.requestFocus();
+                          _address.selection = TextSelection(
+                            baseOffset: 0,
+                            extentOffset: _address.text.length,
+                          );
+                        },
+                        onOpen: (url) => _browser.load(url),
+                      ),
+                    ),
                   if (blocked != null)
                     Positioned.fill(
                       child: _SafetyWarning(
@@ -1423,6 +1525,21 @@ class _BrowserScreenState extends State<BrowserScreen> {
                           _safety.allowHost(host);
                           setState(() => _blocked.remove(_browser.active?.id));
                           _browser.load(blocked.url);
+                        },
+                      ),
+                    ),
+                  if (_suggest.active)
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: SuggestionList(
+                        suggest: _suggest,
+                        searchLabel: 'Search ${_settings.searchEngine.label}',
+                        onOpen: _openSuggestion,
+                        onSearch: (q) {
+                          _addressFocus.unfocus();
+                          _search(q);
                         },
                       ),
                     ),
