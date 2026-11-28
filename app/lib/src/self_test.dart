@@ -212,6 +212,15 @@ class SelfTestRun extends ChangeNotifier {
     } on Object catch (e) {
       device = {'error': '$e'};
     }
+    // The dark mode extension connects a moment after the engine starts.
+    for (var i = 0; i < 10 && device['dark_connected'] == false; i++) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      try {
+        device = await _browser.deviceInfo();
+      } on Object {
+        break;
+      }
+    }
     _log('device $device');
     if (waitReady != null) _log(await waitReady!());
     if (device.containsKey('dark_connected')) {

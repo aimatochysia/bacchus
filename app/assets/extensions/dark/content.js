@@ -14,6 +14,11 @@
     on: false,
     error: "",
   };
+  // Messaging saved by probe.js before Dark Reader patched it.
+  const rt = window.__bacchusRuntime || {
+    sendMessage: (m) => browser.runtime.sendMessage(m),
+    addListener: (f) => browser.runtime.onMessage.addListener(f),
+  };
   const log = (...a) => isTop && console.log("[bacchus-dark]", ...a);
   log("content.js on", location.href, "probe", state.probe, "Dark Reader loaded", state.loaded);
 
@@ -24,8 +29,7 @@
       bg = getComputedStyle(document.documentElement).backgroundColor;
       if (document.body) bg += " / " + getComputedStyle(document.body).backgroundColor;
     } catch (e) {}
-    browser.runtime
-      .sendMessage({
+    Promise.resolve(rt.sendMessage({
         type: "status",
         url: location.href,
         probe: state.probe,
@@ -36,7 +40,7 @@
         styles: document.querySelectorAll("style.darkreader").length,
         bg,
         error: state.error,
-      })
+      }))
       .catch(() => {});
   }
 
@@ -66,8 +70,7 @@
       top = window.top.location.href;
     } catch (e) {}
     state.asked++;
-    browser.runtime
-      .sendMessage({ type: "get", url: location.href, top })
+    Promise.resolve(rt.sendMessage({ type: "get", url: location.href, top }))
       .then((s) => {
         state.answered++;
         log("settings", JSON.stringify(s));
@@ -89,8 +92,12 @@
       })
       .catch((e) => fail("get", e));
   }
-  apply();
-  browser.runtime.onMessage.addListener((m) => {
+  try {
+    apply();
+  } catch (e) {
+    fail("apply", e);
+  }
+  rt.addListener((m) => {
     if (m && m.type === "apply") apply();
     if (m && m.type === "report") report();
   });
