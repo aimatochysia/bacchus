@@ -15,6 +15,13 @@ class MainActivity : FlutterFragmentActivity() {
     /** What to write once the user picked a place: a String or a File. */
     private var pendingSave: Pair<Any, MethodChannel.Result>? = null
     private var pendingOpen: MethodChannel.Result? = null
+    /** Burn when leaving: the exit service runs while Bacchus is in front. */
+    private var burnOnExit = false
+
+    override fun onResume() {
+        super.onResume()
+        if (burnOnExit) ExitService.set(applicationContext, true)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -54,10 +61,18 @@ class MainActivity : FlutterFragmentActivity() {
                         result.success(null)
                     }
                     "rfpExemptions" -> result.success(BacchusRuntime.rfpExemptions(applicationContext))
+                    "setBurnOnExit" -> {
+                        burnOnExit = call.argument<Boolean>("on") == true
+                        ExitService.set(applicationContext, burnOnExit)
+                        result.success(null)
+                    }
                     // Only honoured by dev builds (Dart side): the emulator
                     // smoke test starts the app with --ez bacchus_selftest true.
                     "launchOptions" -> result.success(
-                        mapOf("selftest" to (intent?.getBooleanExtra("bacchus_selftest", false) == true)),
+                        mapOf(
+                            "selftest" to (intent?.getBooleanExtra("bacchus_selftest", false) == true),
+                            "tabsCheck" to (intent?.getBooleanExtra("bacchus_tabs_check", false) == true),
+                        ),
                     )
                     "restart" -> {
                         result.success(null)

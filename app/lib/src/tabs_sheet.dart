@@ -5,23 +5,33 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'browser_controller.dart';
+import 'tab_session.dart';
 import 'url_input.dart';
 
 /// Tab switcher: normal and private tabs in separate sections. Each private
 /// tab has its own cookie jar, so the sheet says so.
 class TabsSheet extends StatelessWidget {
-  const TabsSheet({super.key, required this.browser, required this.onNewTab});
+  const TabsSheet({
+    super.key,
+    required this.browser,
+    required this.onNewTab,
+    this.session,
+  });
   final BrowserController browser;
   final void Function({required bool private}) onNewTab;
+
+  /// Recently closed tabs (normal tabs only).
+  final TabSession? session;
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: browser,
+      listenable: Listenable.merge([browser, ?session]),
       builder: (context, _) {
         final normal = browser.tabs.where((t) => !t.private).toList();
         final private = browser.tabs.where((t) => t.private).toList();
         final scheme = Theme.of(context).colorScheme;
+        final closed = session?.closed ?? const [];
         Widget tile(TabState t) {
           final selected = browser.active?.id == t.id;
           return ListTile(
@@ -110,6 +120,44 @@ class TabsSheet extends StatelessWidget {
                         },
                 ),
                 ...private.map(tile),
+                if (closed.isNotEmpty) ...[
+                  const Divider(),
+                  ExpansionTile(
+                    leading: const Icon(Icons.history),
+                    title: const Text('Recently closed'),
+                    subtitle: Text(
+                      '${closed.length} tab${closed.length == 1 ? '' : 's'}. '
+                      'Reopen the last one with Ctrl+Shift+T.',
+                    ),
+                    children: [
+                      for (var i = 0; i < closed.length; i++)
+                        ListTile(
+                          dense: true,
+                          leading: const Icon(Icons.restore_page_outlined),
+                          title: Text(
+                            closed[i].label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            Uri.tryParse(closed[i].url)?.host ?? '',
+                            maxLines: 1,
+                          ),
+                          onTap: () {
+                            session!.reopen(i);
+                            Navigator.pop(context);
+                          },
+                        ),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton(
+                          onPressed: session!.clearClosed,
+                          child: const Text('Clear list'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 8),
               ],
             ),

@@ -111,6 +111,38 @@ impl SiteSettings {
     }
 }
 
+/// A normal (never private) tab, for session restore and recently closed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct SavedTab {
+    pub url: String,
+    #[serde(default)]
+    pub title: String,
+    /// The engine's session state (back/forward history, scroll), opaque.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub state: String,
+    /// Unix seconds when it was closed (recently closed tabs only).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub closed: u64,
+}
+
+fn is_zero(v: &u64) -> bool {
+    *v == 0
+}
+
+/// Open tabs (as last saved) and recently closed tabs, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct Tabs {
+    #[serde(default)]
+    pub open: Vec<SavedTab>,
+    #[serde(default)]
+    pub selected: usize,
+    #[serde(default)]
+    pub closed: Vec<SavedTab>,
+}
+
+/// How many recently closed tabs are kept.
+pub const MAX_CLOSED_TABS: usize = 25;
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Data {
     next_id: u64,
@@ -118,6 +150,8 @@ struct Data {
     bookmarks: Vec<Bookmark>,
     settings: BTreeMap<String, String>,
     sites: BTreeMap<String, SiteSettings>,
+    #[serde(default)]
+    tabs: Tabs,
 }
 
 pub struct Store {
@@ -402,6 +436,59 @@ impl Store {
         self.save()
     }
 
+    // ---------- tabs ----------
+
+    pub fn tabs(&self) -> &Tabs {
+        &self.data.tabs
+    }
+
+    /// Replaces the saved open tabs (session restore).
+    pub fn set_open_tabs(
+        &mut self,
+        open: Vec<SavedTab>,
+        selected: usize,
+    ) -> Result<(), StoreError> {
+        let selected = selected.min(open.len().saturating_sub(1));
+        if self.data.tabs.open == open && self.data.tabs.selected == selected {
+            return Ok(());
+        }
+        self.data.tabs.open = open;
+        self.data.tabs.selected = selected;
+        self.save()
+    }
+
+    /// Remembers a closed tab, newest first, keeping [MAX_CLOSED_TABS].
+    pub fn add_closed_tab(&mut self, mut tab: SavedTab) -> Result<(), StoreError> {
+        if tab.closed == 0 {
+            tab.closed = now();
+        }
+        self.data.tabs.closed.insert(0, tab);
+        self.data.tabs.closed.truncate(MAX_CLOSED_TABS);
+        self.save()
+    }
+
+    /// Takes closed tab `index` (0 = most recent) off the list, to reopen it.
+    pub fn take_closed_tab(&mut self, index: usize) -> Result<SavedTab, StoreError> {
+        if index >= self.data.tabs.closed.len() {
+            return Err(StoreError::NotFound);
+        }
+        let t = self.data.tabs.closed.remove(index);
+        self.save()?;
+        Ok(t)
+    }
+
+    /// Forgets the saved session and the closed tabs (burn).
+    pub fn clear_tabs(&mut self) -> Result<(), StoreError> {
+        self.data.tabs = Tabs::default();
+        self.save()
+    }
+
+    /// Forgets only the recently closed tabs.
+    pub fn clear_closed_tabs(&mut self) -> Result<(), StoreError> {
+        self.data.tabs.closed.clear();
+        self.save()
+    }
+
     /// Deletes the store file and empties memory (burn button).
     pub fn wipe(&mut self) -> Result<(), StoreError> {
         self.data = Data {
@@ -552,5 +639,41 @@ mod tests {
         s.wipe().unwrap();
         assert!(!p.exists());
         assert!(s.settings().is_empty());
+    }
+
+    #[test]
+    fn saved_and_closed_tabs() {
+        let (_d, path) = tmp();
+        let key = new_key();
+        let tab = |u: &str| SavedTab {
+            url: u.into(),
+            title: u.into(),
+            state: "{}".into(),
+            closed: 0,
+        };
+        {
+            let mut s = Store::open(&path, &key).unwrap();
+            s.set_open_tabs(vec![tab("https://a"), tab("https://b")], 5)
+                .unwrap();
+            assert_eq!(s.tabs().selected, 1, "selected is clamped");
+            for i in 0..30 {
+                s.add_closed_tab(tab(&format!("https://c{i}"))).unwrap();
+            }
+            assert_eq!(s.tabs().closed.len(), MAX_CLOSED_TABS);
+            assert_eq!(s.tabs().closed[0].url, "https://c29", "newest first");
+            assert!(s.tabs().closed[0].closed > 0);
+        }
+        let mut s = Store::open(&path, &key).unwrap();
+        assert_eq!(s.tabs().open.len(), 2, "survives a restart");
+        assert_eq!(s.tabs().open[1].state, "{}");
+        let t = s.take_closed_tab(0).unwrap();
+        assert_eq!(t.url, "https://c29");
+        assert_eq!(s.tabs().closed.len(), MAX_CLOSED_TABS - 1);
+        assert!(s.take_closed_tab(99).is_err());
+        s.clear_closed_tabs().unwrap();
+        assert!(s.tabs().closed.is_empty());
+        assert_eq!(s.tabs().open.len(), 2);
+        s.clear_tabs().unwrap();
+        assert!(s.tabs().open.is_empty());
     }
 }

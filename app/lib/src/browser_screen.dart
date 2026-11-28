@@ -30,6 +30,7 @@ import 'self_test_sheet.dart';
 import 'settings_screen.dart';
 import 'shields.dart';
 import 'shields_sheet.dart';
+import 'tab_session.dart';
 import 'tabs_sheet.dart';
 import 'url_input.dart';
 
@@ -103,6 +104,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
     _safety,
     _settings,
   )..onReady = _onDownloadReady;
+
+  late final TabSession _session = TabSession(_browser, _store, _settings);
 
   /// Pages blocked by the safety lists, per tab, until the user moves on.
   final Map<int, ({String url, Verdict verdict})> _blocked = {};
@@ -204,10 +207,41 @@ class _BrowserScreenState extends State<BrowserScreen> {
     });
     _browser.onPhysicalKeyboard = _onPhysicalKeyboard;
     _shields.pushDark();
-    _ensureTab().then((_) async {
+    _startTabs().then((_) async {
       await _updateListsIfDue();
       if (kDevBuild) await _autoSelfTest();
     });
+    WidgetsBinding.instance.addObserver(_lifecycle);
+  }
+
+  late final _lifecycle = _Lifecycle(() => _session.flush());
+
+  /// First tabs: with "Burn when leaving" on, every start is a clean one;
+  /// otherwise the saved tabs come back (or one fresh tab).
+  Future<void> _startTabs() async {
+    _openingTab = true;
+    try {
+      if (_settings.burnOnExit) {
+        await _burnNow(bookmarks: false, vault: false);
+      } else {
+        _restoredTabs = await _session.restore();
+      }
+    } on Object {
+      // No engine (tests on the host).
+    } finally {
+      _openingTab = false;
+    }
+    _syncBurnOnExit();
+    await _ensureTab();
+  }
+
+  /// How many tabs came back at start (for the smoke test).
+  int _restoredTabs = 0;
+
+  void _syncBurnOnExit() {
+    const MethodChannel('bacchus/app')
+        .invokeMethod('setBurnOnExit', {'on': _settings.burnOnExit})
+        .catchError((Object _) => null);
   }
 
   /// After the report (so a crash can't lose it): load YouTube, a heavy page
@@ -253,6 +287,92 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
   }
 
+  /// Smoke test, first half: leave three normal tabs open (the first one
+  /// with a page to go back to) and save them. tool/smoke.sh then kills the
+  /// app and starts it again with bacchus_tabs_check.
+  Future<void> _tabsSaveCheck() async {
+    void log(String m) {
+      // ignore: avoid_print
+      print('BACCHUS_TABS $m');
+    }
+
+    Future<bool> until(bool Function() ok, int seconds) async {
+      for (var i = 0; i < seconds * 2; i++) {
+        if (ok()) return true;
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+      return ok();
+    }
+
+    try {
+      final old = [for (final t in _browser.tabs) t.id];
+      final ids = <int>[];
+      for (var i = 1; i <= 3; i++) {
+        ids.add(
+          await _browser.newTab(url: 'https://example.com/?bacchus_tab=$i'),
+        );
+      }
+      for (final id in old) {
+        await _browser.closeTab(id);
+      }
+      bool loaded(int id, String part) {
+        final t = _browser.tab(id);
+        return t != null && t.url.contains(part) && !t.loading;
+      }
+
+      if (!await until(() => loaded(ids[0], 'bacchus_tab=1'), 45)) {
+        log('first page did not load');
+      }
+      await _browser.load('https://example.com/?bacchus_tab=1b', tab: ids[0]);
+      if (!await until(() => loaded(ids[0], 'bacchus_tab=1b'), 45)) {
+        log('second page did not load');
+      }
+      if (!await until(
+        () =>
+            _browser.tab(ids[0])?.sessionState.contains('bacchus_tab=1b') ??
+            false,
+        20,
+      )) {
+        log('no session state for the first tab');
+      }
+      await _browser.selectTab(ids[0]);
+      _session.flush();
+      final saved = _store?.tabs().open ?? const [];
+      log('saved ${saved.length}: ${saved.map((t) => t.url).join(' ')}');
+    } on Object catch (e) {
+      log('error $e');
+    } finally {
+      // ignore: avoid_print
+      print('BACCHUS_TABS_SAVED');
+    }
+  }
+
+  /// Smoke test, second half (after the restart): report how many tabs came
+  /// back and whether the selected one still has its back history.
+  Future<void> _tabsRestoreCheck() async {
+    void log(String m) {
+      // ignore: avoid_print
+      print('BACCHUS_TABS $m');
+    }
+
+    try {
+      log('restored $_restoredTabs');
+      log('urls ${_browser.tabs.map((t) => t.url).join(' ')}');
+      log('selected ${_browser.active?.url}');
+      var back = false;
+      for (var i = 0; i < 90 && !back; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        back = _browser.canGoBack;
+      }
+      log('back $back');
+    } on Object catch (e) {
+      log('error $e');
+    } finally {
+      // ignore: avoid_print
+      print('BACCHUS_TABS_END');
+    }
+  }
+
   /// Dev builds started by the emulator smoke test run the self-test by
   /// themselves and print the report to the log (tool/smoke.sh reads it).
   Future<void> _autoSelfTest() async {
@@ -263,7 +383,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
     } on Object {
       return;
     }
-    if (opts?['selftest'] != true || !mounted) return;
+    if (!mounted) return;
+    if (opts?['tabsCheck'] == true) return _tabsRestoreCheck();
+    if (opts?['selftest'] != true) return;
     _settings.onboarded = true;
     void done() {
       if (!_selfTest.done) return;
@@ -275,7 +397,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       }
       // ignore: avoid_print
       print('BACCHUS_REPORT_END');
-      _heavyPageCheck();
+      _heavyPageCheck().then((_) => _tabsSaveCheck());
     }
 
     _selfTest.addListener(done);
@@ -583,6 +705,27 @@ class _BrowserScreenState extends State<BrowserScreen> {
       ),
     );
     if (ok != true) return;
+    final problems = await _burnNow(bookmarks: bookmarks, vault: vault);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          problems.isEmpty
+              ? 'Everything burned.'
+              : 'Burned, with problems: ${problems.join('; ')}',
+        ),
+      ),
+    );
+    setState(() {});
+  }
+
+  /// Closes every tab and deletes web data, history, saved and closed tabs,
+  /// site settings and downloads (plus bookmarks and the vault if asked).
+  /// App settings stay. Returns what went wrong, if anything.
+  Future<List<String>> _burnNow({
+    required bool bookmarks,
+    required bool vault,
+  }) async {
     final problems = <String>[];
     Future<void> step(String name, FutureOr<void> Function() f) async {
       try {
@@ -593,6 +736,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
 
     await step('engine', _browser.burn);
+    // Burn closes tabs without them counting as "recently closed".
+    await step('tabs', _session.clear);
     final store = _store;
     if (store != null) {
       await step('history', store.clearHistory);
@@ -613,17 +758,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     _blocked.clear();
     _silentlyBlocked = 0;
     await _ensureTab();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          problems.isEmpty
-              ? 'Everything burned.'
-              : 'Burned, with problems: ${problems.join('; ')}',
-        ),
-      ),
-    );
-    setState(() {});
+    return problems;
   }
 
   void _showDownloads() {
@@ -781,6 +916,41 @@ class _BrowserScreenState extends State<BrowserScreen> {
         );
       } on Object catch (e) {
         out.add(r('store_rw', 'Store write and read back', false, '$e'));
+      }
+      try {
+        _session.flush();
+        final saved = store.tabs();
+        final private = {
+          for (final t in _browser.tabs)
+            if (t.private && t.url.startsWith('http')) t.url,
+        };
+        final leaked = [
+          ...saved.open,
+          ...saved.closed,
+        ].where((t) => private.contains(t.url)).length;
+        out.add(
+          r(
+            'session_no_private',
+            'Private tabs never saved',
+            leaked == 0,
+            leaked == 0
+                ? '${private.length} private tab(s) open, none in the saved session'
+                : '$leaked private tab(s) found in the saved session',
+          ),
+        );
+        out.add(
+          r(
+            'session',
+            'Session restore',
+            true,
+            'restore ${_settings.restoreTabs}, burn on exit ${_settings.burnOnExit}, '
+                '${saved.open.length} saved, ${saved.closed.length} recently closed '
+                '(kept after restart ${_settings.keepClosedTabs})',
+            info: true,
+          ),
+        );
+      } on Object catch (e) {
+        out.add(r('session', 'Session restore', false, '$e'));
       }
     }
     out.add(
@@ -1140,6 +1310,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
             onKeyboardChanged: _syncKeyboard,
             onSelfTest: _selfTest.running ? null : _runSelfTest,
             onBlockingEngine: _setBlockingEngine,
+            onBurnOnExitChanged: _syncBurnOnExit,
           ),
         );
       case _Menu.selfTest:
@@ -1152,12 +1323,16 @@ class _BrowserScreenState extends State<BrowserScreen> {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => TabsSheet(browser: _browser, onNewTab: _newTab),
+      builder: (_) =>
+          TabsSheet(browser: _browser, onNewTab: _newTab, session: _session),
     );
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(_lifecycle);
+    _session.flush();
+    _session.dispose();
     _chipTimer?.cancel();
     _selfTest.dispose();
     _browser.removeListener(_onBrowserChanged);
@@ -1590,5 +1765,21 @@ class _GeckoView extends StatelessWidget {
             ..addOnPlatformViewCreatedListener(params.onPlatformViewCreated)
             ..create(),
     );
+  }
+}
+
+/// Saves the session when Bacchus goes to the background, where Android may
+/// stop it without warning.
+class _Lifecycle with WidgetsBindingObserver {
+  _Lifecycle(this.onLeave);
+  final VoidCallback onLeave;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      onLeave();
+    }
   }
 }

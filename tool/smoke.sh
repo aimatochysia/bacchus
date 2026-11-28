@@ -6,6 +6,7 @@
 # Installs the APK on a connected device or emulator, starts it, and checks it
 # is still running 45 s later. A dev build (BACCHUS_DEV) then runs the privacy
 # self-test by itself; its report is saved to smoke/selftest.txt and printed.
+# Then it checks session restore across a restart (smoke/tabs.txt).
 # Writes logcat and screenshots to smoke/.
 set -u
 apk=$1
@@ -61,6 +62,32 @@ if [ "$ok" = 1 ]; then
     timeout 60 adb logcat -d -s flutter:I | sed -n 's/.*BACCHUS_YT \(.*\)$/\1/p' || true
     timeout 30 adb shell top -b -n 1 -m 8 || true
     timeout 30 adb exec-out screencap -p > smoke/youtube.png || true
+    # Session restore: the app leaves 3 tabs open and saves them; kill it,
+    # start it again and check that the 3 tabs (and their history) are back.
+    for i in $(seq 1 30); do
+      if timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_TABS_SAVED"; then break; fi
+      sleep 5
+    done
+    echo "---- session restore ----"
+    timeout 60 adb logcat -d -s flutter:I | sed -n 's/.*BACCHUS_TABS \(.*\)$/\1/p' || true
+    timeout 60 adb logcat -d -v threadtime > smoke/logcat-before-restart.txt || true
+    timeout 20 adb shell am force-stop "$pkg"
+    timeout 20 adb logcat -c
+    timeout 60 adb shell am start -W -n "$pkg/.MainActivity" --ez bacchus_tabs_check true
+    for i in $(seq 1 30); do
+      if timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_TABS_END"; then break; fi
+      if ! timeout 20 adb shell pidof "$pkg" >/dev/null; then ok=0; echo "process gone after the restart"; break; fi
+      sleep 5
+    done
+    timeout 60 adb logcat -d -s flutter:I | sed -n 's/.*BACCHUS_TABS \(.*\)$/\1/p' > smoke/tabs.txt || true
+    cat smoke/tabs.txt
+    timeout 30 adb exec-out screencap -p > smoke/restored.png || true
+    if ! grep -qx "restored 3" smoke/tabs.txt; then
+      ok=0; echo "::error::session restore: expected 3 tabs back after the restart"
+    fi
+    if ! grep -qx "back true" smoke/tabs.txt; then
+      ok=0; echo "::error::session restore: the restored tab lost its back history"
+    fi
   fi
   timeout 60 adb logcat -d -v threadtime > smoke/logcat.txt || true
   echo "---- web console (dev builds) ----"

@@ -46,6 +46,18 @@ class AppSettings extends ChangeNotifier {
     _ => def,
   };
 
+  /// Normal tabs come back when Bacchus opens (private tabs never do).
+  bool get restoreTabs => _bool('restore_tabs', true);
+  set restoreTabs(bool v) => _set('restore_tabs', '$v');
+
+  /// The recently closed tabs list survives a restart.
+  bool get keepClosedTabs => _bool('keep_closed_tabs', true);
+  set keepClosedTabs(bool v) => _set('keep_closed_tabs', '$v');
+
+  /// Burn runs when Bacchus is swiped away from recent apps.
+  bool get burnOnExit => _bool('burn_on_exit', false);
+  set burnOnExit(bool v) => _set('burn_on_exit', '$v');
+
   /// First-run screens were shown (or skipped).
   bool get onboarded => _bool('onboarded', false);
   set onboarded(bool v) => _set('onboarded', '$v');

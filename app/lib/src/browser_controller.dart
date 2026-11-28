@@ -38,6 +38,10 @@ class TabState {
   /// Query of the Startpage results page currently shown, if any.
   String? query;
 
+  /// The engine's session state (back/forward history, scroll), for
+  /// session restore. Never set for private tabs.
+  String sessionState = '';
+
   String get label =>
       title.isNotEmpty ? title : (url.isEmpty ? 'New tab' : url);
 }
@@ -102,21 +106,35 @@ class BrowserController extends ChangeNotifier {
   /// A physical keyboard was connected (true) or disconnected (false).
   void Function(bool connected)? onPhysicalKeyboard;
 
+  /// A tab is about to close (for the recently closed list).
+  void Function(TabState tab)? onTabClosed;
+
+  /// A tab's session state changed (back/forward history, scroll).
+  void Function(TabState tab)? onSessionState;
+
   /// Download events (onDownloadStart/Progress/Done/Failed) with their data.
   void Function(String event, Map<String, dynamic> data)? onDownload;
 
+  /// Opens a tab. With [state] (a saved session state, normal tabs only)
+  /// the tab gets its old back/forward history back; it is only loaded once
+  /// it is first selected.
   Future<int> newTab({
     bool private = false,
     String? url,
     bool select = true,
+    String? state,
+    String? title,
   }) async {
     final id = await _channel.invokeMethod<int>('newTab', {
       'private': private,
       'url': url,
       'select': select,
+      if (state != null && state.isNotEmpty && !private) 'state': state,
     });
     final t = TabState(id!, private: private);
     if (url != null) t.url = url;
+    if (title != null) t.title = title;
+    if (state != null && !private) t.sessionState = state;
     _tabs[id] = t;
     if (select) _activeId = id;
     notifyListeners();
@@ -124,6 +142,8 @@ class BrowserController extends ChangeNotifier {
   }
 
   Future<void> closeTab(int id) async {
+    final t = _tabs[id];
+    if (t != null) onTabClosed?.call(t);
     await _channel.invokeMethod('closeTab', {'tab': id});
     final closed = _tabs.remove(id);
     if (_activeId == id) {
@@ -302,10 +322,17 @@ class BrowserController extends ChangeNotifier {
     }
     final id = args['tab'] as int;
     final value = args['value'];
-    if (call.method != 'onSelfTestReport') onEvent?.call(call.method, value);
+    if (call.method != 'onSelfTestReport' && call.method != 'onSessionState') {
+      onEvent?.call(call.method, value);
+    }
     final t = _tabs[id];
     if (t == null) return null;
     switch (call.method) {
+      case 'onSessionState':
+        if (t.private) return null;
+        t.sessionState = value as String;
+        onSessionState?.call(t);
+        return null;
       case 'onSelfTestReport':
         onSelfTestReport?.call(value as String);
         return null;
