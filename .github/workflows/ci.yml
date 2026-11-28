@@ -77,6 +77,14 @@ jobs:
         working-directory: app/android
         continue-on-error: true
         run: ./gradlew -q :app:dependencies --configuration releaseRuntimeClasspath | grep -m1 geckoview
+      - name: Dump GeckoView settings API
+        continue-on-error: true
+        run: |
+          aar=$(find ~/.gradle/caches -name 'geckoview-161*.aar' | head -n1)
+          mkdir -p /tmp/gv && unzip -q -o "$aar" classes.jar -d /tmp/gv
+          for c in 'org.mozilla.geckoview.ContentBlocking$Settings$Builder' 'org.mozilla.geckoview.GeckoRuntimeSettings$Builder' 'org.mozilla.geckoview.ContentBlocking'; do
+            javap -cp /tmp/gv/classes.jar "$c" | grep -iE 'cookieBanner|fingerprint|Banner|resist|queryParameter|class'
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: bacchus-dev-${{ github.run_number }}

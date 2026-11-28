@@ -29,9 +29,9 @@ object BacchusRuntime {
             // Total Cookie Protection: block trackers, partition everything else.
             .cookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS)
             .cookieBehaviorPrivateMode(ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS)
-            // Auto-reject cookie consent banners where Gecko knows how.
-            .cookieBannerHandlingMode(ContentBlocking.CookieBannerMode.COOKIE_BANNER_MODE_REJECT)
-            .cookieBannerHandlingModePrivateBrowsing(ContentBlocking.CookieBannerMode.COOKIE_BANNER_MODE_REJECT)
+            // TODO(M2): cookie-banner auto-reject and fingerprinting protection.
+            // Their builder names changed in GeckoView 161; CI dumps the API
+            // (see "Dump GeckoView settings API" in ci.yml) to wire them.
             // Strip utm_*, fbclid, gclid and friends from URLs.
             .queryParameterStrippingEnabled(true)
             .queryParameterStrippingPrivateBrowsingEnabled(true)
@@ -41,8 +41,6 @@ object BacchusRuntime {
             .contentBlocking(blocking)
             .allowInsecureConnections(GeckoRuntimeSettings.HTTPS_ONLY)
             .globalPrivacyControlEnabled(true)
-            .fingerprintingProtection(true)
-            .fingerprintingProtectionPrivateBrowsing(true)
             .remoteDebuggingEnabled(false)
             .aboutConfigEnabled(false)
             .consoleOutput(false)
