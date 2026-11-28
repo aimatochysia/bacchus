@@ -8,7 +8,9 @@ plugins {
 
 android {
     namespace = "app.bacchus.browser"
-    compileSdk = flutter.compileSdkVersion
+    // GeckoView 161 needs compileSdk 37.2 (newer than Flutter's default).
+    compileSdk = maxOf(37, flutter.compileSdkVersion)
+    compileSdkMinor = 2
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -75,7 +77,7 @@ flutter {
 }
 
 dependencies {
-    // Mozilla GeckoView (MPL-2.0). Pin to an exact version once CI has resolved
-    // one; see docs/PLAN.md section 2.1.
-    implementation("org.mozilla.geckoview:geckoview:latest.release")
+    // Mozilla GeckoView (MPL-2.0), release channel. Bump promptly for security
+    // fixes; see docs/PLAN.md section 2.1.
+    implementation("org.mozilla.geckoview:geckoview:161.0.20261118180411")
 }
