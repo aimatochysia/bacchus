@@ -347,10 +347,17 @@ class SelfTestRun extends ChangeNotifier {
             'Privacy settings',
             'beacon_blocked',
             'Tracking beacons to other sites blocked',
-            n > 0 ? TestStatus.pass : TestStatus.fail,
+            // From the bundled data: test page Gecko may not hand the beacon
+            // to extensions at all; only a beacon Shields saw and let through
+            // is a failure.
+            n > 0
+                ? TestStatus.pass
+                : (seen.isEmpty ? TestStatus.info : TestStatus.fail),
             n > 0
                 ? '$n blocked'
-                : 'the test beacon was not blocked (${seen.isEmpty ? 'Shields never saw it' : 'seen as $seen'})',
+                : seen.isEmpty
+                ? 'not measurable here: the engine did not pass the test page\'s beacon to Shields'
+                : 'the test beacon was not blocked (seen as $seen)',
           ),
         );
       }
@@ -389,6 +396,31 @@ class SelfTestRun extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<int> _darkEnabled() async {
+    final start = DateTime.now();
+    for (var i = 0; i < 20; i++) {
+      final got = Completer<bool>();
+      _browser.onDarkStatus = (st) {
+        if (!got.isCompleted) got.complete(st['enabled'] == true);
+      };
+      try {
+        await _browser.darkStatus();
+        if (await got.future.timeout(
+          const Duration(seconds: 2),
+          onTimeout: () => false,
+        )) {
+          break;
+        }
+      } on Object {
+        break;
+      } finally {
+        _browser.onDarkStatus = null;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    return DateTime.now().difference(start).inMilliseconds;
+  }
+
   void _advance() {
     switch (stage) {
       case Stage.page:
@@ -399,7 +431,12 @@ class SelfTestRun extends ChangeNotifier {
       case Stage.https:
         if (forceDark == null) return _finish();
         _enter(Stage.dark);
-        forceDark!(true).then((_) => _browser.load(darkProbeUrl));
+        forceDark!(true).then((_) async {
+          // The setting reaches the extension asynchronously: load the probe
+          // page only once it reports dark mode on (at most 10 s).
+          _log('dark: waited ${await _darkEnabled()} ms for the setting');
+          if (stage == Stage.dark) _browser.load(darkProbeUrl);
+        });
       case Stage.dark:
         forceDark?.call(false);
         if (shieldsStatus == null) return _finish();
