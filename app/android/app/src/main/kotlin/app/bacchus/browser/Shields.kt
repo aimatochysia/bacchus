@@ -1,0 +1,131 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+package app.bacchus.browser
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoRuntime
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.WebExtension
+
+/**
+ * The built-in Bacchus Shields extension (app/assets/extensions/shields):
+ * adblock-rust in WebAssembly, installed with ensureBuiltIn so users can't
+ * add or swap extensions (PLAN.md 3.1). The background script keeps a native
+ * port open for status and per-site config; content scripts report each
+ * tab's blocked count through the tab's session.
+ */
+class Shields(
+    private val runtime: GeckoRuntime,
+    private val onStatus: (Map<String, Any?>) -> Unit,
+) {
+    private var extension: WebExtension? = null
+    private var port: WebExtension.Port? = null
+    private var config: JSONObject = JSONObject().put("type", "config").put("enabled", true)
+    private val pendingSessions = mutableListOf<Pair<GeckoSession, (Int) -> Unit>>()
+    var error: String? = null
+        private set
+
+    fun start() {
+        runtime.webExtensionController
+            .ensureBuiltIn(URI, ID)
+            .then { ext ->
+                // Private tabs need blocking too.
+                if (ext == null || ext.metaData.allowedInPrivateBrowsing) {
+                    GeckoResult.fromValue(ext)
+                } else {
+                    runtime.webExtensionController.setAllowedInPrivateBrowsing(ext, true)
+                }
+            }
+            .accept({ ext ->
+                if (ext == null) return@accept
+                extension = ext
+                ext.setMessageDelegate(appDelegate, "bacchus")
+                pendingSessions.forEach { (s, cb) -> attachNow(ext, s, cb) }
+                pendingSessions.clear()
+            }, { e ->
+                error = e?.message ?: "install failed"
+                onStatus(mapOf("ready" to false, "errors" to mapOf("install" to error)))
+            })
+    }
+
+    /** Routes a tab's blocked counts to [onBlocked]. */
+    fun attach(session: GeckoSession, onBlocked: (Int) -> Unit) {
+        val ext = extension
+        if (ext == null) pendingSessions.add(session to onBlocked) else attachNow(ext, session, onBlocked)
+    }
+
+    fun detach(session: GeckoSession) {
+        pendingSessions.removeAll { it.first === session }
+    }
+
+    private fun attachNow(ext: WebExtension, session: GeckoSession, onBlocked: (Int) -> Unit) {
+        session.webExtensionController.setMessageDelegate(
+            ext,
+            object : WebExtension.MessageDelegate {
+                override fun onMessage(
+                    nativeApp: String,
+                    message: Any,
+                    sender: WebExtension.MessageSender,
+                ): GeckoResult<Any>? {
+                    val m = message as? JSONObject ?: return null
+                    if (m.optString("type") == "blocked") onBlocked(m.optInt("count"))
+                    return GeckoResult.fromValue(null)
+                }
+            },
+            "bacchus",
+        )
+    }
+
+    fun configure(enabled: Boolean, shieldsOff: List<String>) {
+        config = JSONObject().put("type", "config").put("enabled", enabled).put("shieldsOff", JSONArray(shieldsOff))
+        port?.postMessage(config)
+    }
+
+    fun update() {
+        port?.postMessage(JSONObject().put("type", "update"))
+    }
+
+    fun requestStatus() {
+        port?.postMessage(JSONObject().put("type", "status?"))
+            ?: onStatus(mapOf("ready" to false, "errors" to mapOf("port" to (error ?: "extension not connected yet"))))
+    }
+
+    private val portDelegate = object : WebExtension.PortDelegate {
+        override fun onPortMessage(message: Any, port: WebExtension.Port) {
+            val m = message as? JSONObject ?: return
+            if (m.optString("type") == "status") {
+                @Suppress("UNCHECKED_CAST")
+                onStatus(toKotlin(m) as Map<String, Any?>)
+            }
+        }
+
+        override fun onDisconnect(port: WebExtension.Port) {
+            if (this@Shields.port === port) this@Shields.port = null
+        }
+    }
+
+    private val appDelegate = object : WebExtension.MessageDelegate {
+        override fun onConnect(port: WebExtension.Port) {
+            this@Shields.port = port
+            port.setDelegate(portDelegate)
+            port.postMessage(config)
+        }
+    }
+
+    companion object {
+        const val ID = "shields@bacchus.app"
+        const val URI = "resource://android/assets/flutter_assets/assets/extensions/shields/"
+
+        /** JSON from the extension → values the Flutter codec can send. */
+        fun toKotlin(v: Any?): Any? = when (v) {
+            is JSONObject -> v.keys().asSequence().associateWith { toKotlin(v.opt(it)) }
+            is JSONArray -> (0 until v.length()).map { toKotlin(v.opt(it)) }
+            JSONObject.NULL -> null
+            else -> v
+        }
+    }
+}

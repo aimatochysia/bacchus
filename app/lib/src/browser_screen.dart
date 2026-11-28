@@ -22,6 +22,8 @@ import 'safety.dart';
 import 'self_test.dart';
 import 'self_test_sheet.dart';
 import 'settings_screen.dart';
+import 'shields.dart';
+import 'shields_sheet.dart';
 import 'tabs_sheet.dart';
 import 'url_input.dart';
 
@@ -65,6 +67,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   late final AppSettings _settings = AppSettings(widget.store);
   late final PopupPolicy _policy = PopupPolicy(widget.store);
   late final Safety _safety = widget.safety ?? Safety(null);
+  late final ShieldsController _shields = ShieldsController(_browser, _store);
   late final DownloadsController _downloads = DownloadsController(_browser, _safety, _settings)
     ..onReady = _onDownloadReady;
 
@@ -101,6 +104,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
         // Pruning again next launch is fine.
       }
     }
+    _shields.push();
     _ensureTab().then((_) => _updateListsIfDue());
   }
 
@@ -120,6 +124,17 @@ class _BrowserScreenState extends State<BrowserScreen> {
   void _onDownloadReady(Download d) {
     if (!mounted) return;
     _showDownloads();
+  }
+
+  void _showShields() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) =>
+          ShieldsSheet(browser: _browser, shields: _shields, popupsBlocked: _silentlyBlocked),
+    );
+    _shields.refreshStatus().catchError((_) {});
   }
 
   void _showDownloads() {
@@ -259,6 +274,37 @@ class _BrowserScreenState extends State<BrowserScreen> {
                   '${c['malware_hosts'] ?? 0} malware hosts, ${c['malware_hashes'] ?? 0} hashes; '
                   'updated ${_settings.listsUpdated?.toIso8601String() ?? 'never'}'
                   '${_safety.lastError.isEmpty ? '' : '; errors ${_safety.lastError}'}',
+      ),
+    );
+    final sh = _shields;
+    out.add(
+      SelfTestResult(
+        'Shields',
+        'engine',
+        'Ad and tracker blocking engine running',
+        sh.ready && sh.rules > 1000 ? TestStatus.pass : TestStatus.fail,
+        sh.ready
+            ? '${sh.rules} rules, lists ${sh.source}, updated ${sh.updated?.toIso8601String() ?? '?'}'
+                  '${sh.errors.isEmpty ? '' : '; errors ${sh.errors}'}'
+            : 'not ready: ${sh.status.isEmpty ? 'no status from the extension' : sh.status}',
+      ),
+    );
+    out.add(
+      SelfTestResult(
+        'Shields',
+        'sites_off',
+        'Sites with shields off',
+        TestStatus.info,
+        sh.sitesWithShieldsOff.isEmpty ? 'none' : sh.sitesWithShieldsOff.join(', '),
+      ),
+    );
+    out.add(
+      SelfTestResult(
+        'Shields',
+        'rfp_exempt',
+        'Sites with relaxed fingerprinting',
+        TestStatus.info,
+        sh.rfpAtStart.isEmpty ? 'none' : sh.rfpAtStart.join(', '),
       ),
     );
     out.add(
@@ -408,6 +454,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     _browser.removeListener(_onBrowserChanged);
     if (widget.controller == null) _browser.dispose();
     _downloads.dispose();
+    _shields.dispose();
     _settings.dispose();
     _address.dispose();
     _addressFocus.dispose();
@@ -424,7 +471,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
       address: _address,
       focus: _addressFocus,
       private: private,
-      blockedCount: _silentlyBlocked,
+      blockedCount: (_browser.active?.blocked ?? 0) + _silentlyBlocked,
+      onShields: _showShields,
       tabCount: _browser.tabs.length,
       bookmarked: _currentBookmark() != null,
       canBookmark: _store != null && _browser.url.startsWith('http'),
@@ -496,6 +544,7 @@ class _Toolbar extends StatelessWidget {
     required this.focus,
     required this.private,
     required this.blockedCount,
+    required this.onShields,
     required this.tabCount,
     required this.bookmarked,
     required this.canBookmark,
@@ -511,6 +560,7 @@ class _Toolbar extends StatelessWidget {
   final FocusNode focus;
   final bool private;
   final int blockedCount;
+  final VoidCallback onShields;
   final int tabCount;
   final bool bookmarked;
   final bool canBookmark;
@@ -555,12 +605,16 @@ class _Toolbar extends StatelessWidget {
                   borderRadius: BorderRadius.circular(24),
                   borderSide: BorderSide.none,
                 ),
-                prefixIcon: Badge(
-                  isLabelVisible: blockedCount > 0,
-                  label: Text('$blockedCount'),
-                  child: Icon(
-                    private ? Icons.visibility_off_outlined : Icons.shield_outlined,
-                    size: 20,
+                prefixIcon: IconButton(
+                  tooltip: 'Shields',
+                  onPressed: onShields,
+                  icon: Badge(
+                    isLabelVisible: blockedCount > 0,
+                    label: Text(blockedCount > 999 ? '999+' : '$blockedCount'),
+                    child: Icon(
+                      private ? Icons.visibility_off_outlined : Icons.shield_outlined,
+                      size: 20,
+                    ),
                   ),
                 ),
               ),

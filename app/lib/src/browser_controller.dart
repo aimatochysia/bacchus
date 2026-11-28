@@ -25,6 +25,9 @@ class TabState {
   bool canGoBack = false;
   bool canGoForward = false;
 
+  /// Requests Shields blocked on the current page.
+  int blocked = 0;
+
   /// Search query sent with the next Startpage load (POST search), so the
   /// history entry can show it even though the URL doesn't.
   String? pendingQuery;
@@ -76,6 +79,9 @@ class BrowserController extends ChangeNotifier {
   /// Asked before every top-level http(s) load; return false to block it.
   Future<bool> Function(int tab, String url)? onCheckLoad;
 
+  /// Status reports from the Shields extension.
+  void Function(Map<String, dynamic> status)? onShieldsStatus;
+
   /// Download events (onDownloadStart/Progress/Done/Failed) with their data.
   void Function(String event, Map<String, dynamic> data)? onDownload;
 
@@ -125,6 +131,11 @@ class BrowserController extends ChangeNotifier {
   Future<void> reload() => _channel.invokeMethod('reload', {'tab': _activeId});
   Future<void> stop() => _channel.invokeMethod('stop', {'tab': _activeId});
 
+  Future<void> shieldsConfig({required bool enabled, required List<String> shieldsOff}) =>
+      _channel.invokeMethod('shieldsConfig', {'enabled': enabled, 'shieldsOff': shieldsOff});
+  Future<void> shieldsUpdate() => _channel.invokeMethod('shieldsUpdate');
+  Future<void> shieldsStatus() => _channel.invokeMethod('shieldsStatus');
+
   Future<void> downloadCancel(int id) => _channel.invokeMethod('downloadCancel', {'id': id});
   Future<void> downloadDiscard(int id) => _channel.invokeMethod('downloadDiscard', {'id': id});
 
@@ -152,6 +163,11 @@ class BrowserController extends ChangeNotifier {
     if (call.method.startsWith('onDownload')) {
       onEvent?.call(call.method, args);
       onDownload?.call(call.method, args);
+      return null;
+    }
+    if (call.method == 'onShieldsStatus') {
+      onEvent?.call(call.method, args);
+      onShieldsStatus?.call(args);
       return null;
     }
     if (call.method == 'checkLoad') {
@@ -183,6 +199,7 @@ class BrowserController extends ChangeNotifier {
           t.query = null;
         }
         if (!t.url.startsWith('data:')) t.pendingQuery = null;
+        t.blocked = 0;
         onPageStarted?.call(t);
       case 'onPageStop':
         t.loading = false;
@@ -193,6 +210,8 @@ class BrowserController extends ChangeNotifier {
         t.canGoBack = value as bool;
       case 'onCanGoForward':
         t.canGoForward = value as bool;
+      case 'onBlocked':
+        t.blocked = value as int;
       case 'onTitle':
         t.title = value as String;
       case 'onPopupBlocked':

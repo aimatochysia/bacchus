@@ -83,6 +83,16 @@ jobs:
         working-directory: core
         run: cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o ../app/android/app/src/main/jniLibs build --release -p bacchus-core
 
+      - name: wasm-bindgen version from Cargo.lock
+        id: wb
+        run: echo "version=$(grep -A1 'name = "wasm-bindgen"$' core/Cargo.lock | sed -n 2p | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.wb.outputs.version }}
+      - name: Build Shields extension (adblock-rust wasm + filter list snapshot)
+        run: |
+          rustup target add wasm32-unknown-unknown
+          tool/build_shields.sh
       - name: Build signed APKs
         working-directory: app
         env:

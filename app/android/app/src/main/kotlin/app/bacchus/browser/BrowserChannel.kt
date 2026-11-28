@@ -60,9 +60,11 @@ class BrowserChannel(
     private var view: GeckoView? = null
     private val downloads = Downloads(runtimeContext) { m, a -> channel.invokeMethod(m, a) }
     private val executor by lazy { GeckoWebExecutor(runtime) }
+    private val shields = Shields(runtime) { status -> channel.invokeMethod("onShieldsStatus", status) }
 
     init {
         channel.setMethodCallHandler(this)
+        shields.start()
     }
 
     private fun newTab(private: Boolean): Tab {
@@ -73,6 +75,7 @@ class BrowserChannel(
         val session = GeckoSession(settings.build())
         val tab = Tab(nextId++, private, session)
         wire(tab)
+        shields.attach(session) { count -> emit(tab, "onBlocked", count) }
         session.open(runtime)
         tabs[tab.id] = tab
         return tab
@@ -211,6 +214,7 @@ class BrowserChannel(
                 val tab = id?.let { tabs.remove(it) }
                 if (tab != null) {
                     if (view?.session === tab.session) view?.releaseSession()
+                    shields.detach(tab.session)
                     tab.session.close()
                     if (selected == id) selected = null
                 }
@@ -241,6 +245,15 @@ class BrowserChannel(
             "downloadCancel" -> { call.argument<Int>("id")?.let(downloads::cancel); result.success(null) }
             "downloadDiscard" -> { call.argument<Int>("id")?.let(downloads::discard); result.success(null) }
             "fetch" -> fetch(call, result)
+            "shieldsConfig" -> {
+                shields.configure(
+                    call.argument<Boolean>("enabled") != false,
+                    call.argument<List<String>>("shieldsOff") ?: emptyList(),
+                )
+                result.success(null)
+            }
+            "shieldsUpdate" -> { shields.update(); result.success(null) }
+            "shieldsStatus" -> { shields.requestStatus(); result.success(null) }
             "deviceInfo" -> result.success(
                 mapOf(
                     "android" to Build.VERSION.RELEASE,

@@ -91,7 +91,7 @@ class Downloads(context: Context, private val emit: (String, Map<String, Any?>) 
                     mapOf("id" to id, "error" to if (item.cancelled) "cancelled" else (e.message ?: e.javaClass.simpleName)),
                 )
             }
-        }.apply { isDaemon = true; name = "bacchus-download-$id" }.start()
+        }.apply { isDaemon = true; setName("bacchus-download-$id") }.start()
     }
 
     fun cancel(id: Int) {

@@ -41,6 +41,26 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        // App-level settings that only take effect when the engine starts.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "bacchus/app")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "setRfpExemptions" -> {
+                        BacchusRuntime.setRfpExemptions(applicationContext, call.argument<List<String>>("hosts") ?: emptyList())
+                        result.success(null)
+                    }
+                    "rfpExemptions" -> result.success(BacchusRuntime.rfpExemptions(applicationContext))
+                    "restart" -> {
+                        result.success(null)
+                        val intent = packageManager.getLaunchIntentForPackage(packageName)
+                            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                        startActivity(intent)
+                        finishAffinity()
+                        Runtime.getRuntime().exit(0)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         // Saving and opening text files (self-test report, bookmark export and
         // import) through the system file picker, so the user chooses the
         // file. No storage permission.

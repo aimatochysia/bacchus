@@ -88,10 +88,28 @@ object BacchusRuntime {
         "rb_clickid", "__s", "_openstat", "epik", "srsltid",
     )
 
+    private const val RFP_FILE = "rfp-exempt.txt"
+
+    /** Hosts exempted from resistFingerprinting; read at engine start. */
+    fun rfpExemptions(context: Context): List<String> =
+        File(context.filesDir, RFP_FILE).takeIf { it.exists() }?.readLines()
+            ?.map { it.trim().lowercase() }
+            ?.filter { it.matches(Regex("^[a-z0-9.*-]+$")) }
+            ?: emptyList()
+
+    fun setRfpExemptions(context: Context, hosts: List<String>) {
+        File(context.filesDir, RFP_FILE).writeText(hosts.joinToString("\n"))
+    }
+
     private fun writeConfig(context: Context): String {
+        val exempt = rfpExemptions(context)
         val yaml = buildString {
             appendLine("prefs:")
             PREFS.forEach { (k, v) -> appendLine("  $k: $v") }
+            // Sites where the user relaxed strict fingerprinting protection.
+            if (exempt.isNotEmpty()) {
+                appendLine("  privacy.resistFingerprinting.exemptedDomains: \"${exempt.joinToString(",")}\"")
+            }
         }
         val file = File(context.filesDir, "geckoview-config.yaml")
         file.writeText(yaml)
