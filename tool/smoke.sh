@@ -51,17 +51,9 @@ if [ "$ok" = 1 ]; then
     echo "---- app threads and ANR ----"
     timeout 30 adb shell dumpsys activity processes "$pkg" | grep -iE "anr|notResponding|crashing" | head -20 || true
   fi
-  # Then a heavy page (YouTube) after the report, to catch freezes there.
+  # Session restore across a restart, then (in the restarted app) a heavy
+  # page, YouTube, which can overload the CI emulator, so it goes last.
   if [ -s smoke/selftest.txt ] && [ "$ok" = 1 ]; then
-    for i in $(seq 1 18); do
-      if timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_YT_END"; then break; fi
-      if ! timeout 20 adb shell pidof "$pkg" >/dev/null; then ok=0; echo "process gone on YouTube"; break; fi
-      sleep 5
-    done
-    echo "---- heavy page (YouTube, informational: the CI emulator is often too slow for it) ----"
-    timeout 60 adb logcat -d -s flutter:I | sed -n 's/.*BACCHUS_YT \(.*\)$/\1/p' || true
-    timeout 30 adb shell top -b -n 1 -m 8 || true
-    timeout 30 adb exec-out screencap -p > smoke/youtube.png || true
     # Session restore: the app leaves 3 tabs open and saves them; kill it,
     # start it again and check that the 3 tabs (and their history) are back.
     for i in $(seq 1 30); do
@@ -82,6 +74,10 @@ if [ "$ok" = 1 ]; then
       grep -E "flutter" smoke/logcat-before-restart.txt | tail -n 40
     fi
     timeout 20 adb shell am force-stop "$pkg"
+    for i in $(seq 1 12); do
+      timeout 20 adb shell pidof "$pkg" >/dev/null || break
+      sleep 5
+    done
     timeout 20 adb logcat -c
     timeout 60 adb shell am start -W -n "$pkg/.MainActivity" --ez bacchus_tabs_check true
     for i in $(seq 1 30); do
@@ -104,6 +100,17 @@ if [ "$ok" = 1 ]; then
     if ! grep -qx "back true" smoke/tabs.txt; then
       ok=0; echo "::error::session restore: the restored tab lost its back history"
     fi
+  fi
+  if [ "$ok" = 1 ] && grep -q "BACCHUS_TABS_END" smoke/logcat-after-restart.txt; then
+    for i in $(seq 1 18); do
+      if timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_YT_END"; then break; fi
+      if ! timeout 20 adb shell pidof "$pkg" >/dev/null; then ok=0; echo "process gone on YouTube"; break; fi
+      sleep 5
+    done
+    echo "---- heavy page (YouTube, informational: the CI emulator is often too slow for it) ----"
+    timeout 60 adb logcat -d -s flutter:I | sed -n 's/.*BACCHUS_YT \(.*\)$/\1/p' || true
+    timeout 30 adb shell top -b -n 1 -m 8 || true
+    timeout 30 adb exec-out screencap -p > smoke/youtube.png || true
   fi
   timeout 60 adb logcat -d -v threadtime > smoke/logcat.txt || true
   echo "---- web console (dev builds) ----"

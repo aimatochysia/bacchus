@@ -384,6 +384,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       // ignore: avoid_print
       print('BACCHUS_TABS_END');
     }
+    await _heavyPageCheck();
   }
 
   /// Dev builds started by the emulator smoke test run the self-test by
@@ -410,7 +411,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
       }
       // ignore: avoid_print
       print('BACCHUS_REPORT_END');
-      _heavyPageCheck().then((_) => _tabsSaveCheck());
+      // Session restore first: YouTube can overload the CI emulator, so
+      // it runs last, after the restart (see _tabsRestoreCheck).
+      _tabsSaveCheck();
     }
 
     _selfTest.addListener(done);
