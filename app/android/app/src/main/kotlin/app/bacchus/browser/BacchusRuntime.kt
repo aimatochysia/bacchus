@@ -65,6 +65,16 @@ object BacchusRuntime {
         "browser.cache.disk.enable" to "false",
         // TLS 0-RTT can be used to link sessions (disabled in Tor/Mullvad).
         "security.tls.enable_0rtt_data" to "false",
+        // Always-encrypted DNS (decided): DNS-over-HTTPS only, no fallback to
+        // the system resolver. Quad9 by default; a picker comes with Settings.
+        "network.trr.mode" to "3",
+        "network.trr.uri" to "\"https://dns.quad9.net/dns-query\"",
+        "network.trr.custom_uri" to "\"https://dns.quad9.net/dns-query\"",
+        "network.trr.bootstrapAddr" to "\"9.9.9.9\"",
+        "network.trr.excluded-domains" to "\"local,localhost,lan,home.arpa\"",
+        // Encrypted Client Hello hides the site name in TLS (works with DoH).
+        "network.dns.echconfig.enabled" to "true",
+        "network.dns.http3_echconfig.enabled" to "true",
         // Show punycode for look-alike domains (phishing).
         "network.IDN_show_punycode" to "true",
         "browser.send_pings" to "false",

@@ -193,6 +193,10 @@ If hiding a banner breaks a site (scroll locked, page greyed out), the shields p
   similar from URLs. Known redirect wrappers (e.g. `google.com/url?q=`) are unwrapped.
 - **Referrers**: cross-site referrers are trimmed to the origin
   (`network.http.referer.XOriginTrimmingPolicy = 2`).
+- **DNS** (decided: always encrypted): DNS-over-HTTPS only (`network.trr.mode = 3`, no
+  fallback), Quad9 by default with Mullvad DNS and custom selectable, plus Encrypted
+  Client Hello. `.local`/`.lan`/`home.arpa` names are excluded so local devices work.
+  Captive-portal Wi-Fi logins may need "Pause encrypted DNS" in the shields panel.
 - **Third-party cookies**: blocked for trackers and partitioned for everything else
   (Total Cookie Protection), so sites can't follow you around even when cookies work.
 
