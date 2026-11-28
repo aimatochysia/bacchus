@@ -372,13 +372,16 @@ class _BrowserScreenState extends State<BrowserScreen> {
       if (!await until(() => loaded(ids[0], 'bacchus_tab=1b'), 45)) {
         log('second page did not load');
       }
-      if (!await until(
-        () =>
-            _browser.tab(ids[0])?.sessionState.contains('bacchus_tab=1b') ??
-            false,
-        20,
-      )) {
-        log('no session state for the first tab');
+      // The saved state must hold both pages (the engine can report a
+      // partial state while a load is still settling).
+      bool both() {
+        final st = _browser.tab(ids[0])?.sessionState ?? '';
+        return st.contains('bacchus_tab=1b') &&
+            RegExp(r'bacchus_tab=1(?!b)').hasMatch(st);
+      }
+
+      if (!await until(both, 30)) {
+        log('session state of the first tab is missing a page');
       }
       log('state ${_browser.tab(ids[0])?.sessionState.length ?? 0} chars');
       await _browser.selectTab(ids[0]);

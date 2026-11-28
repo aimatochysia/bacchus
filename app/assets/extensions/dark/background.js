@@ -72,7 +72,22 @@ function connect() {
     port = null;
     return;
   }
+  // If the app wasn't listening yet when we connected, nothing ever
+  // answers: try again until the first config arrives.
+  const mine = port;
+  let answered = false;
+  setTimeout(() => {
+    if (!answered && port === mine) {
+      diag.reconnects = (diag.reconnects || 0) + 1;
+      try {
+        mine.disconnect();
+      } catch (e) {}
+      port = null;
+      connect();
+    }
+  }, 3000);
   port.onMessage.addListener((m) => {
+    answered = true;
     if (m && m.type === "config") {
       config = Object.assign(config, m);
       config.sites = m.sites || {};
