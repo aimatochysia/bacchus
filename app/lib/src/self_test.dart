@@ -339,14 +339,18 @@ class SelfTestRun extends ChangeNotifier {
     Future<void>.delayed(const Duration(milliseconds: 300), () async {
       final st = shieldsStatus;
       if (st != null) {
-        final n = ((await st())['beaconsBlocked'] as num?)?.toInt() ?? 0;
+        final status = await st();
+        final n = (status['beaconsBlocked'] as num?)?.toInt() ?? 0;
+        final seen = (status['beaconProbe'] as List?)?.join('; ') ?? '';
         results.add(
           SelfTestResult(
             'Privacy settings',
             'beacon_blocked',
             'Tracking beacons to other sites blocked',
             n > 0 ? TestStatus.pass : TestStatus.fail,
-            n > 0 ? '$n blocked' : 'the test beacon was not blocked',
+            n > 0
+                ? '$n blocked'
+                : 'the test beacon was not blocked (${seen.isEmpty ? 'Shields never saw it' : 'seen as $seen'})',
           ),
         );
       }

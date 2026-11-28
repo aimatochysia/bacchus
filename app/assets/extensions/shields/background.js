@@ -205,7 +205,7 @@ function sendStatus() {
   if (!port) return;
   try {
     port.postMessage(
-      Object.assign({ type: "status", engine, lists: SHIELDS_LISTS.map((l) => l.name), updating, injection: injectionStats, beaconsBlocked }, status),
+      Object.assign({ type: "status", engine, lists: SHIELDS_LISTS.map((l) => l.name), updating, injection: injectionStats, beaconsBlocked, beaconProbe }, status),
     );
   } catch (e) {}
 }
@@ -389,6 +389,8 @@ function site(host) {
 }
 
 let beaconsBlocked = 0;
+// The self-test's beacon (?bacchus_beacon=1), as the engine saw it.
+const beaconProbe = [];
 
 function decide(details) {
   const type = details.type;
@@ -408,6 +410,9 @@ function decide(details) {
     return url !== details.url ? { redirectUrl: url } : {};
   }
   const source = details.documentUrl || details.originUrl || tabTop.get(details.tabId) || details.url;
+  if (details.url.includes("bacchus_beacon=1") && beaconProbe.length < 5) {
+    beaconProbe.push(type + " from " + String(source).slice(0, 40));
+  }
   if (off(details.tabId, source)) return {};
   // sendBeacon and <a ping> to another site only ever track.
   if (type === "beacon" || type === "ping") {
