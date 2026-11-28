@@ -90,6 +90,7 @@ function connect() {
   port.postMessage({ type: "ready" });
 }
 connect();
+console.log("[bacchus-dark] background started");
 
 browser.runtime.onMessage.addListener((m, sender) => {
   if (m && m.type === "get") {
@@ -97,6 +98,7 @@ browser.runtime.onMessage.addListener((m, sender) => {
     return Promise.resolve(settingsFor(url));
   }
   if (m && m.type === "status") {
+    console.log("[bacchus-dark] page status", JSON.stringify(m));
     const key = sender.tab ? sender.tab.id : m.url;
     pages.set(key, Object.assign({ tab: sender.tab ? sender.tab.id : -1, at: Date.now() }, m));
     if (pages.size > 20) pages.delete(pages.keys().next().value);

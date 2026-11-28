@@ -167,7 +167,11 @@ SelfTestResult checkDark(Map<String, dynamic> status) {
 /// 4. load an http:// address and check it was upgraded,
 /// 5. force dark mode on, load a page and check Dark Reader darkened it.
 class SelfTestRun extends ChangeNotifier {
-  SelfTestRun(this._browser, {this.appChecks, this.forceDark});
+  SelfTestRun(this._browser, {this.appChecks, this.forceDark, this.waitReady});
+
+  /// Waits until blocking is ready (the engine compiles its lists on the
+  /// first start), so the checks test it rather than the start-up.
+  final Future<String> Function()? waitReady;
 
   /// Turns dark mode on for every site during the dark check (true), then
   /// back to the user's settings (false).
@@ -209,6 +213,7 @@ class SelfTestRun extends ChangeNotifier {
       device = {'error': '$e'};
     }
     _log('device $device');
+    if (waitReady != null) _log(await waitReady!());
     if (device.containsKey('dark_connected')) {
       final ok = device['dark_connected'] == true;
       final err = '${device['dark_error'] ?? ''}';

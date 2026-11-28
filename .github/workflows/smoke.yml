@@ -60,6 +60,7 @@ jobs:
         working-directory: app
         env:
           BACCHUS_ABI: x86_64
+          BACCHUS_DEV: "true"
         run: |
           flutter --disable-analytics
           flutter pub get

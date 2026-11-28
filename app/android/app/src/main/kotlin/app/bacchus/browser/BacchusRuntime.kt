@@ -82,6 +82,7 @@ object BacchusRuntime {
     )
 
     private val STRIP_PARAMS = arrayOf(
+        "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id",
         "fbclid", "gclid", "gclsrc", "dclid", "gbraid", "wbraid", "msclkid", "yclid",
         "twclid", "ttclid", "igshid", "li_fat_id", "mc_cid", "mc_eid", "_hsenc", "_hsmi",
         "mkt_tok", "oly_anon_id", "oly_enc_id", "s_cid", "vero_id", "wickedid",
@@ -137,7 +138,7 @@ object BacchusRuntime {
             .globalPrivacyControlEnabled(true)
             .remoteDebuggingEnabled(false)
             .aboutConfigEnabled(false)
-            .consoleOutput(false)
+            .consoleOutput(BuildConfig.DEV)
             .build()
     }
 }

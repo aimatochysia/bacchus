@@ -1,17 +1,35 @@
 {
   "manifest_version": 2,
   "name": "Bacchus Dark Mode",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Built-in dark mode for every site, using Dark Reader 4.9.135 (MIT).",
   "browser_specific_settings": {
-    "gecko": { "id": "dark@bacchus.app" }
+    "gecko": {
+      "id": "dark@bacchus.app"
+    }
   },
-  "permissions": ["<all_urls>", "tabs", "nativeMessaging", "geckoViewAddons"],
-  "background": { "scripts": ["background.js"], "persistent": true },
+  "permissions": [
+    "<all_urls>",
+    "tabs",
+    "nativeMessaging",
+    "geckoViewAddons"
+  ],
+  "background": {
+    "scripts": [
+      "background.js"
+    ],
+    "persistent": true
+  },
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["darkreader.js", "content.js"],
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "probe.js",
+        "darkreader.js",
+        "content.js"
+      ],
       "run_at": "document_start",
       "all_frames": true,
       "match_about_blank": true

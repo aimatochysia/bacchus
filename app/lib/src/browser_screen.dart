@@ -118,7 +118,24 @@ class _BrowserScreenState extends State<BrowserScreen> {
     _browser,
     appChecks: _appChecks,
     forceDark: (on) => _shields.pushDark(force: on),
+    waitReady: _waitShieldsReady,
   )..addListener(_onSelfTest);
+
+  Future<String> _waitShieldsReady() async {
+    final start = DateTime.now();
+    for (var i = 0; i < 45 && !_shields.ready; i++) {
+      try {
+        await _shields.refreshStatus();
+      } on Object {
+        break;
+      }
+      await Future<void>.delayed(const Duration(seconds: 2));
+    }
+    final s = DateTime.now().difference(start).inSeconds;
+    return _shields.ready
+        ? 'shields ready after $s s'
+        : 'shields still not ready after $s s';
+  }
 
   Store? get _store => widget.store;
 

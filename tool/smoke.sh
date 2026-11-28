@@ -47,6 +47,8 @@ if [ "$ok" = 1 ]; then
     echo "No self-test report (release build without BACCHUS_DEV, or it never finished)"
   fi
   timeout 60 adb logcat -d -v threadtime > smoke/logcat.txt || true
+  echo "---- web console (dev builds) ----"
+  grep -E "GeckoConsole|Console|bacchus-" smoke/logcat.txt | grep -v BACCHUS_REPORT | tail -n 200
   if grep -A2 "FATAL EXCEPTION" smoke/logcat.txt | grep -q "Process: $pkg"; then ok=0; fi
 fi
 if [ "$ok" = 1 ]; then

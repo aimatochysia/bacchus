@@ -6,7 +6,16 @@
 (() => {
   const isTop = window === window.top;
   // What happened on this page, for the self-test (top frame only).
-  const state = { loaded: typeof DarkReader !== "undefined", asked: 0, answered: 0, on: false, error: "" };
+  const state = {
+    probe: window.__bacchusDarkProbe === true,
+    loaded: typeof DarkReader !== "undefined",
+    asked: 0,
+    answered: 0,
+    on: false,
+    error: "",
+  };
+  const log = (...a) => isTop && console.log("[bacchus-dark]", ...a);
+  log("content.js on", location.href, "probe", state.probe, "Dark Reader loaded", state.loaded);
 
   function report() {
     if (!isTop) return;
@@ -19,6 +28,7 @@
       .sendMessage({
         type: "status",
         url: location.href,
+        probe: state.probe,
         loaded: state.loaded,
         asked: state.asked,
         answered: state.answered,
@@ -32,6 +42,7 @@
 
   function fail(where, e) {
     state.error = where + ": " + ((e && e.message) || String(e));
+    log("error", state.error, e && e.stack);
     report();
   }
 
@@ -59,6 +70,7 @@
       .sendMessage({ type: "get", url: location.href, top })
       .then((s) => {
         state.answered++;
+        log("settings", JSON.stringify(s));
         if (!s) return;
         try {
           if (s.on) {
