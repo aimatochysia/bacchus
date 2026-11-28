@@ -72,6 +72,21 @@ class AppSettings extends ChangeNotifier {
   bool get newTabPage => _bool('new_tab_page', true);
   set newTabPage(bool v) => _set('new_tab_page', '$v');
 
+  /// Pull down to reload: how far to pull, in dp (0 = off).
+  static const pullDistances = {
+    0: 'Off',
+    80: 'Short',
+    120: 'Medium',
+    180: 'Long',
+  };
+  int get pullDistance {
+    final v = int.tryParse(_get('pull_distance') ?? '');
+    return pullDistances.containsKey(v) ? v! : 120;
+  }
+
+  set pullDistance(int v) =>
+      _set('pull_distance', '${pullDistances.containsKey(v) ? v : 120}');
+
   /// Trackers blocked today, as "YYYY-MM-DD count" (for the new tab page).
   String get blockedToday => _get('blocked_today') ?? '';
   set blockedToday(String v) => _set('blocked_today', v);

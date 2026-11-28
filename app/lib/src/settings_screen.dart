@@ -10,6 +10,7 @@ import 'lock_screen.dart';
 import 'popup_policy.dart';
 import 'safety.dart';
 import 'search.dart';
+import 'shortcuts.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({
@@ -238,6 +239,36 @@ class SettingsScreen extends StatelessWidget {
                   s.burnOnExit = v;
                   onBurnOnExitChanged?.call();
                 },
+              ),
+              section('Gestures and keys'),
+              ListTile(
+                leading: const Icon(Icons.swipe_down_outlined),
+                title: const Text('Pull down to reload'),
+                subtitle: const Text(
+                  'How far to pull at the top of a page. Pages that use the '
+                  'gesture themselves, like maps, keep it.',
+                ),
+                trailing: DropdownButton<int>(
+                  value: s.pullDistance,
+                  items: [
+                    for (final MapEntry(:key, :value)
+                        in AppSettings.pullDistances.entries)
+                      DropdownMenuItem(value: key, child: Text(value)),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) s.pullDistance = v;
+                  },
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.keyboard_outlined),
+                title: const Text('Keyboard shortcuts'),
+                subtitle: const Text('Ctrl+T, Ctrl+W, Ctrl+F and more'),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const ShortcutsScreen(),
+                  ),
+                ),
               ),
               section('History'),
               SwitchListTile(

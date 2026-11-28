@@ -17,6 +17,7 @@ import 'auth.dart';
 import 'core/vault.dart';
 import 'vault_screen.dart';
 import 'browser_controller.dart';
+import 'clean_url.dart';
 import 'core/native.dart';
 import 'core/store.dart';
 import 'downloads.dart';
@@ -56,6 +57,11 @@ enum _Menu {
   burn,
   settings,
   selfTest,
+  find,
+  copyAddress,
+  savePdf,
+  print,
+  viewSource,
 }
 
 class BrowserScreen extends StatefulWidget {
@@ -212,6 +218,21 @@ class _BrowserScreenState extends State<BrowserScreen> {
       if (!_selfTest.running) _blockedToday.add(n);
     };
     _suggest.addListener(_onSuggest);
+    _browser.onShortcut = _onShortcut;
+    _browser.onPull = (p) {
+      if (mounted) setState(() => _pull = p);
+    };
+    _browser.onPullRelease = (refresh) {
+      if (!mounted) return;
+      setState(() => _pull = 0);
+      if (refresh && _browser.active != null) {
+        HapticFeedback.mediumImpact();
+        _browser.reload();
+      }
+    };
+    _browser.onContextMenu = _onContextMenu;
+    _settings.addListener(_syncPullDistance);
+    _syncPullDistance();
     _shields.pushDark();
     _startTabs().then((_) async {
       await _updateListsIfDue();
@@ -243,6 +264,385 @@ class _BrowserScreenState extends State<BrowserScreen> {
   void _openSuggestion(Suggestion s) {
     _addressFocus.unfocus();
     _open(s.url, s.query);
+  }
+
+  /// How far the page is pulled down (1 or more: reloads on release).
+  double _pull = 0;
+  int? _pullSent;
+
+  void _syncPullDistance() {
+    final dp = _settings.pullDistance;
+    if (dp == _pullSent) return;
+    _pullSent = dp;
+    _browser.setPullDistance(dp).catchError((Object _) {});
+  }
+
+  // ---- find in page ----
+  bool _finding = false;
+  final _findText = TextEditingController();
+  final _findFocus = FocusNode();
+  FindResult? _found;
+  int? _findTab;
+
+  void _openFind() {
+    if (_browser.active == null) return;
+    _addressFocus.unfocus();
+    setState(() {
+      _finding = true;
+      _findTab = _browser.active?.id;
+    });
+    _findFocus.requestFocus();
+    _findText.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: _findText.text.length,
+    );
+  }
+
+  Future<void> _find({bool backwards = false}) async {
+    final text = _findText.text;
+    if (text.isEmpty) {
+      _browser.findClear(tab: _findTab).catchError((Object _) {});
+      setState(() => _found = null);
+      return;
+    }
+    try {
+      final r = await _browser.find(text, backwards: backwards);
+      if (mounted && _finding && _findText.text == text) {
+        setState(() => _found = r);
+      }
+    } on Object {
+      if (mounted) setState(() => _found = const FindResult());
+    }
+  }
+
+  void _closeFind() {
+    if (!_finding) return;
+    _browser.findClear(tab: _findTab).catchError((Object _) {});
+    _findFocus.unfocus();
+    setState(() {
+      _finding = false;
+      _found = null;
+      _findTab = null;
+    });
+  }
+
+  // ---- keyboard shortcuts ----
+
+  /// Smoke test hook: told about each shortcut after it ran.
+  void Function(String action)? _shortcutRan;
+
+  /// Tabs of the same kind (normal or private) as the selected one, in order.
+  List<TabState> get _sameKindTabs {
+    final private = _browser.active?.private ?? false;
+    return _browser.tabs.where((t) => t.private == private).toList();
+  }
+
+  Future<void> _onShortcut(String action) async {
+    if (!mounted) return;
+    // Only while the browser itself is in front, not under a sheet or a
+    // settings screen.
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    final active = _browser.active;
+    try {
+      switch (action) {
+        case 'newTab':
+          await _browser.newTab(url: _newTabUrl);
+        case 'newPrivateTab':
+          await _browser.newTab(url: _newTabUrl, private: true);
+        case 'closeTab':
+          if (active != null) await _browser.closeTab(active.id);
+        case 'reopenTab':
+          await _session.reopen();
+        case 'nextTab' || 'prevTab':
+          final same = _sameKindTabs;
+          if (active == null || same.length < 2) break;
+          final i = same.indexWhere((t) => t.id == active.id);
+          final step = action == 'nextTab' ? 1 : -1;
+          await _browser.selectTab(same[(i + step) % same.length].id);
+        case 'tabLast':
+          final same = _sameKindTabs;
+          if (same.isNotEmpty) await _browser.selectTab(same.last.id);
+        case 'reload':
+          if (active != null) await _browser.reload();
+        case 'find':
+          _openFind();
+        case 'address':
+          _closeFind();
+          _addressFocus.requestFocus();
+          _address.selection = TextSelection(
+            baseOffset: 0,
+            extentOffset: _address.text.length,
+          );
+        case 'back':
+          if (_browser.canGoBack) await _browser.back();
+        case 'forward':
+          if (_browser.canGoForward) await _browser.forward();
+        case 'history':
+          _onMenu(_Menu.history);
+        case 'downloads':
+          _onMenu(_Menu.downloads);
+        case 'bookmarks':
+          _onMenu(_Menu.bookmarks);
+        case 'bookmark':
+          if (_canBookmark) _toggleBookmark();
+        default:
+          if (action.startsWith('tab')) {
+            final n = int.tryParse(action.substring(3));
+            final same = _sameKindTabs;
+            if (n != null && n >= 1 && n <= same.length) {
+              await _browser.selectTab(same[n - 1].id);
+            }
+          }
+      }
+    } on Object {
+      // No engine (tests on the host) or the tab went away meanwhile.
+    }
+    _shortcutRan?.call(action);
+  }
+
+  bool get _canBookmark => _store != null && _browser.url.startsWith('http');
+
+  // ---- system back ----
+
+  /// Back: first leaves the address bar or find bar, then goes back a page.
+  /// On a tab's first page it closes the tab, or Bacchus with the last one.
+  Future<void> _onSystemBack() async {
+    if (_addressFocus.hasFocus) {
+      _addressFocus.unfocus();
+      return;
+    }
+    if (_finding) {
+      _closeFind();
+      return;
+    }
+    final active = _browser.active;
+    if (active != null && _blocked.containsKey(active.id)) {
+      setState(() => _blocked.remove(active.id));
+      return;
+    }
+    if (_browser.canGoBack) {
+      await _browser.back();
+      return;
+    }
+    if (active != null && _browser.tabs.length > 1) {
+      await _browser.closeTab(active.id);
+      return;
+    }
+    await SystemNavigator.pop();
+  }
+
+  // ---- page actions ----
+
+  static const _app = MethodChannel('bacchus/app');
+
+  String get _pageName {
+    final t = _browser.active;
+    if (t == null) return 'page';
+    final title = t.title.trim();
+    return title.isNotEmpty ? title : (Uri.tryParse(t.url)?.host ?? 'page');
+  }
+
+  void _snack(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _copy(String url, {String what = 'Address'}) async {
+    final clean = cleanUrl(url);
+    await Clipboard.setData(ClipboardData(text: clean));
+    _snack(
+      clean != url ? '$what copied, without tracking tags' : '$what copied',
+    );
+  }
+
+  Future<void> _savePdf() async {
+    final t = _browser.active;
+    if (t == null) return;
+    try {
+      final saved = await _app.invokeMethod<bool>('savePagePdf', {
+        'tab': t.id,
+        'name': _pageName,
+      });
+      if (saved == true) _snack('Saved as PDF');
+    } on Object catch (e) {
+      _snack(
+        'Could not save the page: ${e is PlatformException ? e.message : e}',
+      );
+    }
+  }
+
+  Future<void> _printPage() async {
+    final t = _browser.active;
+    if (t == null) return;
+    try {
+      await _app.invokeMethod<void>('printPage', {
+        'tab': t.id,
+        'name': _pageName,
+      });
+    } on Object catch (e) {
+      _snack(
+        'Could not print the page: ${e is PlatformException ? e.message : e}',
+      );
+    }
+  }
+
+  void _viewSource() {
+    final url = _browser.url;
+    if (!url.startsWith('http')) return;
+    _browser.newTab(
+      url: 'view-source:$url',
+      private: _browser.active?.private ?? false,
+    );
+  }
+
+  // ---- long-press menu ----
+
+  void _onContextMenu(TabState tab, ContextTarget c) {
+    if (!mounted || tab.id != _browser.active?.id) return;
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    final link = c.link;
+    final media = c.isImage || c.isMedia ? c.src : null;
+    final linkOk = link != null && !link.startsWith('javascript:');
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheet) {
+        void go(VoidCallback f) {
+          Navigator.pop(sheet);
+          f();
+        }
+
+        Widget item(IconData icon, String label, VoidCallback f) => ListTile(
+          dense: true,
+          leading: Icon(icon, size: 20),
+          title: Text(label),
+          onTap: () => go(f),
+        );
+        final head = linkOk ? link : media;
+        final scheme = Theme.of(sheet).colorScheme;
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheet).height * 0.8,
+            ),
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                if (head != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if ((c.text ?? c.title ?? c.alt) case final t?)
+                          Text(
+                            t,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(sheet).textTheme.titleSmall,
+                          ),
+                        Text(
+                          head,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: scheme.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (linkOk) ...[
+                  item(
+                    Icons.open_in_new,
+                    tab.private ? 'Open in new private tab' : 'Open in new tab',
+                    () => _browser.newTab(url: link, private: tab.private),
+                  ),
+                  item(Icons.tab_unselected, 'Open in background tab', () {
+                    _browser.newTab(
+                      url: link,
+                      private: tab.private,
+                      select: false,
+                    );
+                    _snack('Opened in a background tab');
+                  }),
+                  if (!tab.private)
+                    item(
+                      Icons.visibility_off_outlined,
+                      'Open in private tab',
+                      () => _browser.newTab(url: link, private: true),
+                    ),
+                  item(
+                    Icons.link,
+                    'Copy link',
+                    () => _copy(link, what: 'Link'),
+                  ),
+                  if (_store != null && link.startsWith('http'))
+                    item(
+                      Icons.bookmark_add_outlined,
+                      'Add link to bookmarks',
+                      () {
+                        try {
+                          _store!.addBookmark(
+                            cleanUrl(link),
+                            c.text ?? c.title ?? link,
+                          );
+                          _snack('Link bookmarked');
+                        } on Object catch (e) {
+                          _snack('Bookmark failed: $e');
+                        }
+                      },
+                    ),
+                ],
+                if (media != null && media.startsWith('http')) ...[
+                  if (linkOk) const Divider(),
+                  item(
+                    Icons.image_outlined,
+                    c.isImage
+                        ? 'Open image in new tab'
+                        : 'Open media in new tab',
+                    () => _browser.newTab(url: media, private: tab.private),
+                  ),
+                  item(
+                    Icons.content_copy,
+                    c.isImage ? 'Copy image address' : 'Copy media address',
+                    () => _copy(media),
+                  ),
+                ],
+                if (head != null) const Divider(),
+                ..._pageItems(item),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// The page section of the long-press menu.
+  List<Widget> _pageItems(
+    Widget Function(IconData, String, VoidCallback) item,
+  ) {
+    final http = _browser.url.startsWith('http');
+    return [
+      if (_browser.canGoBack) item(Icons.arrow_back, 'Back', _browser.back),
+      if (_browser.canGoForward)
+        item(Icons.arrow_forward, 'Forward', _browser.forward),
+      item(Icons.refresh, 'Reload', _browser.reload),
+      if (http) ...[
+        item(
+          Icons.content_copy,
+          'Copy clean page address',
+          () => _copy(_browser.url),
+        ),
+        if (_canBookmark && _currentBookmark() == null)
+          item(Icons.bookmark_add_outlined, 'Add bookmark', _toggleBookmark),
+        item(Icons.picture_as_pdf_outlined, 'Save as PDF (offline)', _savePdf),
+        item(Icons.print_outlined, 'Print', _printPage),
+        item(Icons.code, 'View page source', _viewSource),
+      ],
+    ];
   }
 
   /// First tabs: with "Burn when leaving" on, every start is a clean one;
@@ -422,6 +822,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
         back = _browser.canGoBack;
       }
       log('back $back');
+      await _keysCheck(log);
     } on Object catch (e) {
       log('error $e');
     } finally {
@@ -429,6 +830,27 @@ class _BrowserScreenState extends State<BrowserScreen> {
       print('BACCHUS_TABS_END');
     }
     await _heavyPageCheck();
+  }
+
+  /// Smoke test: tool/smoke.sh sends Ctrl+T, then Ctrl+W, from a real key
+  /// event (adb input keycombination), after BACCHUS_KEYS_READY.
+  Future<void> _keysCheck(void Function(String) log) async {
+    final ran = <String>[];
+    _shortcutRan = (a) {
+      ran.add(a);
+      log('keys $a tabs ${_browser.tabs.length}');
+    };
+    try {
+      log('keys start tabs ${_browser.tabs.length}');
+      // ignore: avoid_print
+      print('BACCHUS_KEYS_READY');
+      for (var i = 0; i < 60 && !ran.contains('closeTab'); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+      log('keys done ${ran.join(',')} tabs ${_browser.tabs.length}');
+    } finally {
+      _shortcutRan = null;
+    }
   }
 
   /// Dev builds started by the emulator smoke test run the self-test by
@@ -857,6 +1279,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       // Another tab (new, switched, or after Burn): never keep text typed
       // for the previous one.
       _addressTab = id;
+      if (_finding) _closeFind();
       _address.text = shown;
       if (_addressFocus.hasFocus) {
         _address.selection = TextSelection(
@@ -1047,6 +1470,32 @@ class _BrowserScreenState extends State<BrowserScreen> {
           ),
         );
       }
+    }
+    // Copy clean address: the same tags Shields strips from loads.
+    {
+      const tagged =
+          'https://shop.example/item?id=7&utm_source=news&fbclid=abc&gclid=x#top';
+      const yt = 'https://www.youtube.com/watch?v=abc&si=track&feature=share';
+      const other = 'https://maps.example/?si=1&feature=roads';
+      final a = cleanUrl(tagged);
+      final b = cleanUrl(yt);
+      final c = cleanUrl(other);
+      final ok =
+          a == 'https://shop.example/item?id=7#top' &&
+          b == 'https://www.youtube.com/watch?v=abc' &&
+          c == other;
+      out.add(
+        SelfTestResult(
+          'Tracking',
+          'copy_clean',
+          'Copied and shared links lose tracking tags',
+          ok ? TestStatus.pass : TestStatus.fail,
+          ok
+              ? 'utm_*, fbclid, gclid and ${stripParams.length - 2} more removed; '
+                    'YouTube/Spotify si and feature removed only on those sites'
+              : 'got $a | $b | $c',
+        ),
+      );
     }
     out.add(
       r(
@@ -1410,6 +1859,16 @@ class _BrowserScreenState extends State<BrowserScreen> {
         );
       case _Menu.selfTest:
         _runSelfTest();
+      case _Menu.find:
+        _openFind();
+      case _Menu.copyAddress:
+        _copy(_browser.url);
+      case _Menu.savePdf:
+        _savePdf();
+      case _Menu.print:
+        _printPage();
+      case _Menu.viewSource:
+        _viewSource();
     }
   }
 
@@ -1430,6 +1889,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
     _session.dispose();
     _suggest.removeListener(_onSuggest);
     _suggest.dispose();
+    _settings.removeListener(_syncPullDistance);
+    _findText.dispose();
+    _findFocus.dispose();
     _blockedToday.dispose();
     _chipTimer?.cancel();
     _selfTest.dispose();
@@ -1457,7 +1919,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       onShields: _showShields,
       tabCount: _browser.tabs.length,
       bookmarked: _currentBookmark() != null,
-      canBookmark: _store != null && _browser.url.startsWith('http'),
+      canBookmark: _canBookmark,
       hint: 'Search ${_settings.searchEngine.label} or type an address',
       onSubmit: _submit,
       onTabs: _showTabs,
@@ -1467,124 +1929,151 @@ class _BrowserScreenState extends State<BrowserScreen> {
       builtInKeyboard: _builtInKeyboard,
       selfTestRunning: _selfTest.running,
     );
-    return Scaffold(
-      body: SafeArea(
-        child: Column(
-          children: [
-            if (private)
-              Theme(
-                data: privateTheme,
-                child: Builder(
-                  builder: (c) => ColoredBox(
-                    color: Theme.of(c).colorScheme.surface,
-                    child: toolbar,
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _onSystemBack();
+      },
+      child: Scaffold(
+        body: SafeArea(
+          child: Column(
+            children: [
+              if (private)
+                Theme(
+                  data: privateTheme,
+                  child: Builder(
+                    builder: (c) => ColoredBox(
+                      color: Theme.of(c).colorScheme.surface,
+                      child: toolbar,
+                    ),
                   ),
+                )
+              else
+                toolbar,
+              if (_browser.loading)
+                LinearProgressIndicator(
+                  value: _browser.progress / 100,
+                  minHeight: 2,
                 ),
-              )
-            else
-              toolbar,
-            if (_browser.loading)
-              LinearProgressIndicator(
-                value: _browser.progress / 100,
-                minHeight: 2,
-              ),
-            Expanded(
-              child: Stack(
-                children: [
-                  const Positioned.fill(child: _GeckoView()),
-                  if (_browser.active case final t?
-                      when t.blank && !t.loading && blocked == null)
-                    Positioned.fill(
-                      child: NewTabPage(
-                        key: ValueKey('ntp-${t.id}'),
-                        store: _store,
-                        private: t.private,
-                        blocked: _blockedToday,
-                        searchHint:
-                            'Search ${_settings.searchEngine.label} or type an address',
-                        onSearch: () {
-                          _addressFocus.requestFocus();
-                          _address.selection = TextSelection(
-                            baseOffset: 0,
-                            extentOffset: _address.text.length,
-                          );
-                        },
-                        onOpen: (url) => _browser.load(url),
-                      ),
-                    ),
-                  if (blocked != null)
-                    Positioned.fill(
-                      child: _SafetyWarning(
-                        url: blocked.url,
-                        verdict: blocked.verdict,
-                        onBack: () => setState(
-                          () => _blocked.remove(_browser.active?.id),
+              if (_finding)
+                _FindBar(
+                  controller: _findText,
+                  focus: _findFocus,
+                  result: _found,
+                  onChanged: (_) => _find(),
+                  onNext: () => _find(),
+                  onPrevious: () => _find(backwards: true),
+                  onClose: _closeFind,
+                ),
+              Expanded(
+                child: Stack(
+                  children: [
+                    const Positioned.fill(child: _GeckoView()),
+                    if (_browser.active case final t?
+                        when t.blank && !t.loading && blocked == null)
+                      Positioned.fill(
+                        child: NewTabPage(
+                          key: ValueKey('ntp-${t.id}'),
+                          store: _store,
+                          private: t.private,
+                          blocked: _blockedToday,
+                          searchHint:
+                              'Search ${_settings.searchEngine.label} or type an address',
+                          onSearch: () {
+                            _addressFocus.requestFocus();
+                            _address.selection = TextSelection(
+                              baseOffset: 0,
+                              extentOffset: _address.text.length,
+                            );
+                          },
+                          onOpen: (url) => _browser.load(url),
                         ),
-                        onContinue: () {
-                          final host = Uri.tryParse(blocked.url)?.host ?? '';
-                          _safety.allowHost(host);
-                          setState(() => _blocked.remove(_browser.active?.id));
-                          _browser.load(blocked.url);
-                        },
                       ),
-                    ),
-                  if (_suggest.active)
-                    Positioned(
-                      top: 0,
-                      left: 0,
-                      right: 0,
-                      child: SuggestionList(
-                        suggest: _suggest,
-                        searchLabel: 'Search ${_settings.searchEngine.label}',
-                        onOpen: _openSuggestion,
-                        onSearch: (q) {
-                          _addressFocus.unfocus();
-                          _search(q);
-                        },
+                    if (blocked != null)
+                      Positioned.fill(
+                        child: _SafetyWarning(
+                          url: blocked.url,
+                          verdict: blocked.verdict,
+                          onBack: () => setState(
+                            () => _blocked.remove(_browser.active?.id),
+                          ),
+                          onContinue: () {
+                            final host = Uri.tryParse(blocked.url)?.host ?? '';
+                            _safety.allowHost(host);
+                            setState(
+                              () => _blocked.remove(_browser.active?.id),
+                            );
+                            _browser.load(blocked.url);
+                          },
+                        ),
                       ),
-                    ),
-                  if (pending != null)
-                    Positioned(
-                      top: 8,
-                      right: 8,
-                      child: PopupChip(
-                        openerHost:
-                            Uri.tryParse(pending.opener)?.host ??
-                            pending.opener,
-                        targetHost: Uri.tryParse(pending.target)?.host ?? '',
-                        count: _pendingCount,
-                        onChoice: _choose,
+                    if (_suggest.active)
+                      Positioned(
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        child: SuggestionList(
+                          suggest: _suggest,
+                          searchLabel: 'Search ${_settings.searchEngine.label}',
+                          onOpen: _openSuggestion,
+                          onSearch: (q) {
+                            _addressFocus.unfocus();
+                            _search(q);
+                          },
+                        ),
                       ),
-                    ),
-                ],
+                    if (_pull > 0)
+                      Positioned(
+                        top: 8 + 40 * _pull.clamp(0.0, 1.0),
+                        left: 0,
+                        right: 0,
+                        child: IgnorePointer(
+                          child: Center(child: _PullIndicator(progress: _pull)),
+                        ),
+                      ),
+                    if (pending != null)
+                      Positioned(
+                        top: 8,
+                        right: 8,
+                        child: PopupChip(
+                          openerHost:
+                              Uri.tryParse(pending.opener)?.host ??
+                              pending.opener,
+                          targetHost: Uri.tryParse(pending.target)?.host ?? '',
+                          count: _pendingCount,
+                          onChoice: _choose,
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            ),
-            if (_showKeyboard)
-              RustKeyboard(
-                core: NativeCore.load(),
-                onInsert: (t) => _addressFocus.hasFocus
-                    ? editController(_address, insert: t)
-                    : _browser.kbCommit(t),
-                onDelete: () => _addressFocus.hasFocus
-                    ? editController(_address, delete: true)
-                    : _browser.kbDelete(),
-                onSubmit: () {
-                  if (_addressFocus.hasFocus) {
-                    _submit(_address.text);
-                  } else {
-                    _browser.kbEnter();
-                  }
-                },
-                onHide: () {
-                  if (_addressFocus.hasFocus) {
-                    _addressFocus.unfocus();
-                  } else {
-                    _browser.hidePageKeyboard();
-                  }
-                  setState(() {});
-                },
-              ),
-          ],
+              if (_showKeyboard)
+                RustKeyboard(
+                  core: NativeCore.load(),
+                  onInsert: (t) => _addressFocus.hasFocus
+                      ? editController(_address, insert: t)
+                      : _browser.kbCommit(t),
+                  onDelete: () => _addressFocus.hasFocus
+                      ? editController(_address, delete: true)
+                      : _browser.kbDelete(),
+                  onSubmit: () {
+                    if (_addressFocus.hasFocus) {
+                      _submit(_address.text);
+                    } else {
+                      _browser.kbEnter();
+                    }
+                  },
+                  onHide: () {
+                    if (_addressFocus.hasFocus) {
+                      _addressFocus.unfocus();
+                    } else {
+                      _browser.hidePageKeyboard();
+                    }
+                    setState(() {});
+                  },
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -1657,6 +2146,12 @@ class _Toolbar extends StatelessWidget {
             onPressed: browser.canGoBack ? browser.back : null,
             icon: const Icon(Icons.arrow_back),
           ),
+          if (browser.canGoForward)
+            IconButton(
+              tooltip: 'Forward',
+              onPressed: browser.forward,
+              icon: const Icon(Icons.arrow_forward),
+            ),
           Expanded(
             child: TextField(
               controller: address,
@@ -1753,6 +2248,33 @@ class _Toolbar extends StatelessWidget {
               item(_Menu.bookmarks, Icons.bookmarks_outlined, 'Bookmarks'),
               item(_Menu.history, Icons.history, 'History'),
               item(_Menu.downloads, Icons.download_outlined, 'Downloads'),
+              const PopupMenuDivider(),
+              item(_Menu.find, Icons.find_in_page_outlined, 'Find in page'),
+              item(
+                _Menu.copyAddress,
+                Icons.content_copy,
+                'Copy clean address',
+                enabled: canBookmark,
+              ),
+              item(
+                _Menu.savePdf,
+                Icons.picture_as_pdf_outlined,
+                'Save as PDF',
+                enabled: canBookmark,
+              ),
+              item(
+                _Menu.print,
+                Icons.print_outlined,
+                'Print',
+                enabled: canBookmark,
+              ),
+              item(
+                _Menu.viewSource,
+                Icons.code,
+                'View page source',
+                enabled: canBookmark,
+              ),
+              const PopupMenuDivider(),
               item(
                 _Menu.passwords,
                 Icons.key_outlined,
@@ -1784,6 +2306,130 @@ class _Toolbar extends StatelessWidget {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Find in page: the text, the match count, previous / next and close.
+class _FindBar extends StatelessWidget {
+  const _FindBar({
+    required this.controller,
+    required this.focus,
+    required this.result,
+    required this.onChanged,
+    required this.onNext,
+    required this.onPrevious,
+    required this.onClose,
+  });
+
+  final TextEditingController controller;
+  final FocusNode focus;
+  final FindResult? result;
+  final ValueChanged<String> onChanged;
+  final VoidCallback onNext;
+  final VoidCallback onPrevious;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final r = result;
+    final scheme = Theme.of(context).colorScheme;
+    final count = r == null
+        ? ''
+        : (r.total == 0 ? 'No matches' : '${r.current}/${r.total}');
+    final any = r != null && r.total > 0;
+    return Material(
+      color: scheme.surfaceContainer,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        child: Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: controller,
+                focusNode: focus,
+                autocorrect: false,
+                enableSuggestions: false,
+                enableIMEPersonalizedLearning: false,
+                textInputAction: TextInputAction.search,
+                decoration: const InputDecoration(
+                  hintText: 'Find in page',
+                  border: InputBorder.none,
+                  isDense: true,
+                ),
+                onChanged: onChanged,
+                onSubmitted: (_) {
+                  onNext();
+                  focus.requestFocus();
+                },
+              ),
+            ),
+            Text(
+              count,
+              style: TextStyle(
+                color: r != null && r.total == 0
+                    ? scheme.error
+                    : scheme.onSurfaceVariant,
+              ),
+            ),
+            IconButton(
+              tooltip: 'Previous match',
+              onPressed: any ? onPrevious : null,
+              icon: const Icon(Icons.keyboard_arrow_up),
+            ),
+            IconButton(
+              tooltip: 'Next match',
+              onPressed: any ? onNext : null,
+              icon: const Icon(Icons.keyboard_arrow_down),
+            ),
+            IconButton(
+              tooltip: 'Close find',
+              onPressed: onClose,
+              icon: const Icon(Icons.close),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The circle that comes down while a page is pulled to reload.
+class _PullIndicator extends StatelessWidget {
+  const _PullIndicator({required this.progress});
+  final double progress;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final ready = progress >= 1;
+    return Material(
+      elevation: 3,
+      shape: const CircleBorder(),
+      color: ready ? scheme.primaryContainer : scheme.surfaceContainerHigh,
+      child: Padding(
+        padding: const EdgeInsets.all(8),
+        child: SizedBox.square(
+          dimension: 24,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              CircularProgressIndicator(
+                value: progress.clamp(0.0, 1.0),
+                strokeWidth: 2.5,
+              ),
+              Transform.rotate(
+                angle: progress.clamp(0.0, 1.0) * 3.14159,
+                child: Icon(
+                  Icons.refresh,
+                  size: 16,
+                  color: ready ? scheme.primary : scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
