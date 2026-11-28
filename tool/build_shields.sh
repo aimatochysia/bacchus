@@ -13,9 +13,13 @@ ls -la "$ext"/shields_wasm*
 
 [ "${1:-}" = "--no-lists" ] && exit 0
 mkdir -p "$ext/lists"
+# uBlock Origin's scriptlets (GPL-3.0) for ##+js() filters, from the same
+# uBO release as the bundled uBlock Origin engine.
+UBO_TAG=$(cat tool/ubo_version)
+node tool/build_scriptlets.mjs "$UBO_TAG" "$ext/lists/scriptlets.json"
 # id + url pairs, same as lists.js
-grep -oE '\{ id: "[^"]+", name: "[^"]*", url: "[^"]+"' "$ext/lists.js" |
-  sed -E 's/\{ id: "([^"]+)", name: "[^"]*", url: "([^"]+)"/\1 \2/' |
+grep -oE '\{ id: "[^"]+",( trusted: true,)? name: "[^"]*", url: "[^"]+"' "$ext/lists.js" |
+  sed -E 's/\{ id: "([^"]+)",( trusted: true,)? name: "[^"]*", url: "([^"]+)"/\1 \3/' |
   while read -r id url; do
     echo "fetching $id"
     curl -fsSL --retry 3 --max-time 120 -o "$ext/lists/$id.txt" "$url"

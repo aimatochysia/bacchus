@@ -119,6 +119,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     appChecks: _appChecks,
     forceDark: (on) => _shields.pushDark(force: on),
     waitReady: _waitShieldsReady,
+    shieldsStatus: _freshShieldsStatus,
   )..addListener(_onSelfTest);
 
   Future<String> _waitShieldsReady() async {
@@ -135,6 +136,27 @@ class _BrowserScreenState extends State<BrowserScreen> {
     return _shields.ready
         ? 'shields ready after $s s'
         : 'shields still not ready after $s s';
+  }
+
+  Future<Map<String, dynamic>> _freshShieldsStatus() async {
+    final before = _shields.status;
+    final got = Completer<void>();
+    void listener() {
+      if (!identical(_shields.status, before) && !got.isCompleted) {
+        got.complete();
+      }
+    }
+
+    _shields.addListener(listener);
+    try {
+      await _shields.refreshStatus();
+      await got.future.timeout(const Duration(seconds: 5), onTimeout: () {});
+    } on Object {
+      // Use what we have.
+    } finally {
+      _shields.removeListener(listener);
+    }
+    return _shields.status;
   }
 
   Store? get _store => widget.store;
@@ -837,6 +859,16 @@ class _BrowserScreenState extends State<BrowserScreen> {
             ? '${sh.rules} rules, lists ${sh.source}, updated ${sh.updated?.toIso8601String() ?? '?'}'
                   '${sh.errors.isEmpty ? '' : '; errors ${sh.errors}'}'
             : 'not ready: ${sh.status.isEmpty ? 'no status from the extension' : sh.status}',
+      ),
+    );
+    final scriptlets = (sh.status['scriptlets'] as num?)?.toInt() ?? 0;
+    out.add(
+      SelfTestResult(
+        'Shields',
+        'scriptlets',
+        'uBO scriptlets loaded (YouTube and anti-adblock fixes)',
+        scriptlets > 100 ? TestStatus.pass : TestStatus.fail,
+        '$scriptlets scriptlets',
       ),
     );
     out.add(

@@ -116,7 +116,27 @@ const externalChecks = <(String, String)>[
   ('Ad blocking score', 'https://d3ward.github.io/toolz/adblock'),
 ];
 
-enum Stage { idle, page, strip, https, dark, done }
+enum Stage { idle, page, strip, https, dark, scriptlets, done }
+
+const scriptletProbeUrl = 'https://www.youtube.com/';
+
+/// uBO scriptlets ran on YouTube (its CSP and Trusted Types are strict):
+/// from the Shields status after the page loaded.
+SelfTestResult checkScriptlets(Map<String, dynamic> status) {
+  final inj = Map<String, dynamic>.from(
+    status['injection'] as Map? ?? const {},
+  );
+  final ok =
+      (inj['injected'] as num? ?? 0) > 0 && (inj['failed'] as num? ?? 0) == 0;
+  return SelfTestResult(
+    'Shields',
+    'scriptlets_run',
+    'Scriptlets run on YouTube (ad removal)',
+    ok ? TestStatus.pass : TestStatus.fail,
+    '${status['scriptlets'] ?? 0} scriptlets; injected ${inj['injected'] ?? 0}, refused ${inj['failed'] ?? 0}, '
+        'hosts registered ${inj['registered'] ?? 0}${(inj['lastError'] ?? '') == '' ? '' : ', last error: ${inj['lastError']}'}',
+  );
+}
 
 const darkProbeUrl = 'https://example.com/?bacchus_dark=1';
 
@@ -165,13 +185,24 @@ SelfTestResult checkDark(Map<String, dynamic> status) {
 /// 2. check that its no-gesture popup was blocked and reported,
 /// 3. check the tracking-tagged link it follows,
 /// 4. load an http:// address and check it was upgraded,
-/// 5. force dark mode on, load a page and check Dark Reader darkened it.
+/// 5. force dark mode on, load a page and check Dark Reader darkened it,
+/// 6. load YouTube and check uBO's scriptlets ran there.
 class SelfTestRun extends ChangeNotifier {
-  SelfTestRun(this._browser, {this.appChecks, this.forceDark, this.waitReady});
+  SelfTestRun(
+    this._browser, {
+    this.appChecks,
+    this.forceDark,
+    this.waitReady,
+    this.shieldsStatus,
+  });
 
   /// Waits until blocking is ready (the engine compiles its lists on the
   /// first start), so the checks test it rather than the start-up.
   final Future<String> Function()? waitReady;
+
+  /// Fresh status from the Shields extension.
+  final Future<Map<String, dynamic>> Function()? shieldsStatus;
+  bool _stageChecked = false;
 
   /// Turns dark mode on for every site during the dark check (true), then
   /// back to the user's settings (false).
@@ -300,7 +331,20 @@ class SelfTestRun extends ChangeNotifier {
       log.addAll(report.log.map((l) => 'page $l'));
     }
     // The popup was opened just before the report; give the engine a moment.
-    Future<void>.delayed(const Duration(milliseconds: 300), () {
+    Future<void>.delayed(const Duration(milliseconds: 300), () async {
+      final st = shieldsStatus;
+      if (st != null) {
+        final n = ((await st())['beaconsBlocked'] as num?)?.toInt() ?? 0;
+        results.add(
+          SelfTestResult(
+            'Privacy settings',
+            'beacon_blocked',
+            'Tracking beacons to other sites blocked',
+            n > 0 ? TestStatus.pass : TestStatus.fail,
+            n > 0 ? '$n blocked' : 'the test beacon was not blocked',
+          ),
+        );
+      }
       results.add(
         SelfTestResult(
           'Popups',
@@ -316,6 +360,7 @@ class SelfTestRun extends ChangeNotifier {
 
   void _enter(Stage s) {
     stage = s;
+    _stageChecked = false;
     _log('stage ${s.name}');
     _timeout?.cancel();
     if (running) {
@@ -348,6 +393,10 @@ class SelfTestRun extends ChangeNotifier {
         forceDark!(true).then((_) => _browser.load(darkProbeUrl));
       case Stage.dark:
         forceDark?.call(false);
+        if (shieldsStatus == null) return _finish();
+        _enter(Stage.scriptlets);
+        _browser.load(scriptletProbeUrl);
+      case Stage.scriptlets:
         _finish();
       case Stage.idle:
       case Stage.done:
@@ -358,16 +407,22 @@ class SelfTestRun extends ChangeNotifier {
   void _onBrowser() {
     final pageStopped = _wasLoading && !_browser.loading;
     _wasLoading = _browser.loading;
-    if (!pageStopped || !_browser.url.contains('example.com')) return;
+    if (!pageStopped || _stageChecked) return;
+    final host = Uri.tryParse(_browser.url)?.host ?? '';
+    final want = stage == Stage.scriptlets ? 'youtube.com' : 'example.com';
+    if (!host.endsWith(want)) return;
     switch (stage) {
       case Stage.strip:
+        _stageChecked = true;
         results.add(checkStripped(_browser.url));
         _advance();
       case Stage.https:
+        _stageChecked = true;
         results.add(checkHttpsUpgrade(_browser.url));
         _advance();
       case Stage.dark:
         if (!_browser.url.contains('bacchus_dark=1')) return;
+        _stageChecked = true;
         // Give Dark Reader time to add its styles, then ask what it did.
         Future<void>.delayed(const Duration(seconds: 3), () {
           if (stage != Stage.dark) return;
@@ -379,6 +434,16 @@ class SelfTestRun extends ChangeNotifier {
             _advance();
           };
           _browser.darkStatus();
+        });
+      case Stage.scriptlets:
+        _stageChecked = true;
+        Future<void>.delayed(const Duration(seconds: 4), () async {
+          if (stage != Stage.scriptlets) return;
+          final st = await shieldsStatus!();
+          if (stage != Stage.scriptlets) return;
+          _log('shields status $st');
+          results.add(checkScriptlets(st));
+          _advance();
         });
       case Stage.page:
       case Stage.idle:

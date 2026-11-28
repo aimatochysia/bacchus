@@ -4,6 +4,8 @@
 
 "use strict";
 (() => {
+  // Bot checks (Cloudflare's challenge frame) fail when their page is changed.
+  if (location.hostname === "challenges.cloudflare.com") return;
   const isTop = window === window.top;
   // What happened on this page, for the self-test (top frame only).
   const state = {
