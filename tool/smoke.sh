@@ -80,6 +80,22 @@ if [ "$ok" = 1 ]; then
     done
     timeout 20 adb logcat -c
     timeout 60 adb shell am start -W -n "$pkg/.MainActivity" --ez bacchus_tabs_check true
+    # Keyboard shortcuts, as real key events: Ctrl+T opens a tab, Ctrl+W
+    # closes it again (the app logs the tab count after each).
+    for i in $(seq 1 30); do
+      if timeout 20 adb logcat -d -s flutter:I | grep -qE "BACCHUS_KEYS_READY|BACCHUS_TABS_END"; then break; fi
+      if ! timeout 20 adb shell pidof "$pkg" >/dev/null; then break; fi
+      sleep 5
+    done
+    if timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_KEYS_READY"; then
+      timeout 20 adb shell input keycombination 113 48 || echo "keycombination Ctrl+T failed"
+      for i in $(seq 1 10); do
+        if timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_TABS keys newTab"; then break; fi
+        sleep 1
+      done
+      sleep 2
+      timeout 20 adb shell input keycombination 113 51 || echo "keycombination Ctrl+W failed"
+    fi
     for i in $(seq 1 30); do
       if timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_TABS_END"; then break; fi
       if ! timeout 20 adb shell pidof "$pkg" >/dev/null; then ok=0; echo "process gone after the restart"; break; fi
@@ -99,6 +115,13 @@ if [ "$ok" = 1 ]; then
     fi
     if ! grep -qx "back true" smoke/tabs.txt; then
       ok=0; echo "::error::session restore: the restored tab lost its back history"
+    fi
+    start=$(sed -n 's/^keys start tabs \([0-9]*\)$/\1/p' smoke/tabs.txt)
+    opened=$(sed -n 's/^keys newTab tabs \([0-9]*\)$/\1/p' smoke/tabs.txt)
+    closed=$(sed -n 's/^keys closeTab tabs \([0-9]*\)$/\1/p' smoke/tabs.txt)
+    echo "keyboard shortcuts: tabs $start, after Ctrl+T ${opened:-none}, after Ctrl+W ${closed:-none}"
+    if [ -z "$start" ] || [ "$opened" != "$((start + 1))" ] || [ "$closed" != "$start" ]; then
+      ok=0; echo "::error::keyboard shortcuts: Ctrl+T then Ctrl+W should go from $start to $((start + 1)) to $start tabs"
     fi
   fi
   if [ "$ok" = 1 ] && grep -q "BACCHUS_TABS_END" smoke/logcat-after-restart.txt; then

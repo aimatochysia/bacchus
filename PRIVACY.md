@@ -15,6 +15,7 @@ anything from the app.
 | App lock PIN | App storage | Only a salted Argon2id hash |
 | Cookies, site storage, cache | Browser engine storage | Cookies are isolated per site. Private tabs keep nothing after they close. The disk cache is off. |
 | Downloads | Your Downloads folder, once you save them | Checked on the phone before saving |
+| Pages saved as PDF | Where you choose to save them | Made on the phone. The temporary copy in app storage is deleted as soon as it is saved or the save is cancelled. |
 
 Android's app backup is turned off, so none of this is copied to Google's cloud. "Burn"
 deletes all of it except the vault and bookmarks, which are deleted only when you tick them.
@@ -25,6 +26,8 @@ Uninstalling the app deletes everything.
 
 Address-bar suggestions and inline completion come from your own history and bookmarks,
 ranked on the phone. Nothing you type is sent to a search engine until you press Enter.
+
+Copying a link or a page address (long-press menu, or the menu's "Copy clean address") takes out the same tracking tags that Bacchus removes before loading a page, like `utm_*`, `fbclid` and `gclid`, so a shared link doesn't carry them on.
 
 ## Connections Bacchus makes on its own
 

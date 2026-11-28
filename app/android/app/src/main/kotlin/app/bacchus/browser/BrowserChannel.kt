@@ -325,6 +325,31 @@ class BrowserChannel(
 
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) =
                 downloads.start(tab.id, tab.private, response)
+
+            // Long-press (or right-click) on a link, image or media.
+            override fun onContextMenu(
+                session: GeckoSession,
+                screenX: Int,
+                screenY: Int,
+                element: GeckoSession.ContentDelegate.ContextElement,
+            ) {
+                emit(
+                    tab,
+                    "onContextMenu",
+                    mapOf(
+                        "link" to element.linkUri,
+                        "src" to element.srcUri,
+                        "type" to when (element.type) {
+                            GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE -> "image"
+                            GeckoSession.ContentDelegate.ContextElement.TYPE_VIDEO -> "video"
+                            GeckoSession.ContentDelegate.ContextElement.TYPE_AUDIO -> "audio"
+                            else -> "none"
+                        },
+                        "title" to element.title,
+                        "alt" to element.altText,
+                    ),
+                )
+            }
         }
         s.promptDelegate = object : GeckoSession.PromptDelegate {
             // Popups opened without a user gesture.
@@ -425,6 +450,36 @@ class BrowserChannel(
         tabs.clear()
     }
 
+    /** A keyboard shortcut from MainActivity, for the selected tab. */
+    fun shortcut(action: String) {
+        channel.invokeMethod("onShortcut", mapOf("tab" to (selected ?: -1), "value" to action))
+    }
+
+    /** Pull to refresh on the page: [progress] 0..1+, or released. */
+    fun pull(progress: Double) {
+        channel.invokeMethod("onPull", mapOf("tab" to (selected ?: -1), "value" to progress))
+    }
+
+    fun pullRelease(refresh: Boolean) {
+        channel.invokeMethod("onPullRelease", mapOf("tab" to (selected ?: -1), "value" to refresh))
+    }
+
+    /** Pull distance in dp; 0 = off. */
+    var pullDistanceDp = 120
+        private set
+
+    /** The page as a PDF (for Save as and Print). */
+    fun pagePdf(tabId: Int?, done: (java.io.InputStream?, String?) -> Unit) {
+        val tab = (tabId ?: selected)?.let { tabs[it] }
+            ?: return done(null, "no tab")
+        ensureOpen(tab)
+        try {
+            tab.session.saveAsPdf().accept({ done(it, null) }, { done(null, it?.message ?: "failed") })
+        } catch (e: Exception) {
+            done(null, e.message)
+        }
+    }
+
     private fun emit(tab: Tab, method: String, arg: Any?) {
         channel.invokeMethod(method, mapOf("tab" to tab.id, "value" to arg))
     }
@@ -462,6 +517,30 @@ class BrowserChannel(
                     select(id)
                     result.success(null)
                 }
+            }
+            "find" -> {
+                val tab = target(call) ?: return result.error("no_tab", "no tab", null)
+                val text = call.argument<String>("text")
+                var flags = 0
+                if (call.argument<Boolean>("backwards") == true) flags = flags or GeckoSession.FINDER_FIND_BACKWARDS
+                try {
+                    tab.session.finder.displayFlags = GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL or
+                        GeckoSession.FINDER_DISPLAY_DRAW_LINK_OUTLINE
+                    tab.session.finder.find(text?.ifEmpty { null }, flags).accept(
+                        { r -> result.success(mapOf("found" to (r?.found == true), "current" to (r?.current ?: 0), "total" to (r?.total ?: 0))) },
+                        { e -> result.error("find", e?.message, null) },
+                    )
+                } catch (e: Exception) {
+                    result.error("find", e.message, null)
+                }
+            }
+            "findClear" -> {
+                target(call)?.session?.finder?.clear()
+                result.success(null)
+            }
+            "setPullDistance" -> {
+                pullDistanceDp = (call.argument<Int>("dp") ?: 120).coerceIn(0, 400)
+                result.success(null)
             }
             "load" -> {
                 val url = call.argument<String>("url")

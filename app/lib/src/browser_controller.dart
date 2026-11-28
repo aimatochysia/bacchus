@@ -118,6 +118,17 @@ class BrowserController extends ChangeNotifier {
   /// More requests were blocked in a tab (for the daily count).
   void Function(TabState tab, int more)? onBlockedMore;
 
+  /// A keyboard shortcut (see MainActivity.shortcutFor), by action name.
+  void Function(String action)? onShortcut;
+
+  /// Pull down to reload: how far, as a share of the pull distance (1 or
+  /// more reloads on release), and the release itself.
+  void Function(double progress)? onPull;
+  void Function(bool refresh)? onPullRelease;
+
+  /// Long-press or right-click on a link, image or media in a page.
+  void Function(TabState tab, ContextTarget target)? onContextMenu;
+
   /// Download events (onDownloadStart/Progress/Done/Failed) with their data.
   void Function(String event, Map<String, dynamic> data)? onDownload;
 
@@ -183,6 +194,29 @@ class BrowserController extends ChangeNotifier {
       _channel.invokeMethod('forward', {'tab': _activeId});
   Future<void> reload() => _channel.invokeMethod('reload', {'tab': _activeId});
   Future<void> stop() => _channel.invokeMethod('stop', {'tab': _activeId});
+
+  /// Finds [text] in the page (again: the next match; [backwards]: the
+  /// previous one), highlighting all matches.
+  Future<FindResult> find(String text, {bool backwards = false}) async {
+    final m = await _channel.invokeMethod<Map>('find', {
+      'tab': _activeId,
+      'text': text,
+      'backwards': backwards,
+    });
+    return FindResult(
+      found: m?['found'] == true,
+      current: (m?['current'] as int?) ?? 0,
+      total: (m?['total'] as int?) ?? 0,
+    );
+  }
+
+  /// Removes the find highlights.
+  Future<void> findClear({int? tab}) =>
+      _channel.invokeMethod('findClear', {'tab': tab ?? _activeId});
+
+  /// Pull to reload distance in dp; 0 turns it off.
+  Future<void> setPullDistance(int dp) =>
+      _channel.invokeMethod('setPullDistance', {'dp': dp});
 
   Future<void> shieldsConfig({
     required bool enabled,
@@ -326,6 +360,17 @@ class BrowserController extends ChangeNotifier {
         return true;
       }
     }
+    switch (call.method) {
+      case 'onShortcut':
+        onShortcut?.call(args['value'] as String);
+        return null;
+      case 'onPull':
+        onPull?.call((args['value'] as num).toDouble());
+        return null;
+      case 'onPullRelease':
+        onPullRelease?.call(args['value'] == true);
+        return null;
+    }
     final id = args['tab'] as int;
     final value = args['value'];
     if (call.method != 'onSelfTestReport' && call.method != 'onSessionState') {
@@ -386,6 +431,10 @@ class BrowserController extends ChangeNotifier {
         if (more > 0) onBlockedMore?.call(t, more);
       case 'onTitle':
         t.title = value as String;
+      case 'onContextMenu':
+        final m = Map<String, dynamic>.from(value as Map);
+        onContextMenu?.call(t, ContextTarget.fromMap(m));
+        return null;
       case 'onPopupBlocked':
         final m = Map<String, dynamic>.from(value as Map);
         onPopup?.call(
@@ -402,4 +451,59 @@ class BrowserController extends ChangeNotifier {
     _channel.setMethodCallHandler(null);
     super.dispose();
   }
+}
+
+/// What was long-pressed in a page.
+class ContextTarget {
+  const ContextTarget({
+    this.link,
+    this.src,
+    this.type = 'none',
+    this.title,
+    this.alt,
+    this.text,
+  });
+
+  factory ContextTarget.fromMap(Map<String, dynamic> m) {
+    String? s(String k) {
+      final v = m[k];
+      return v is String && v.isNotEmpty ? v : null;
+    }
+
+    return ContextTarget(
+      link: s('link'),
+      src: s('src'),
+      type: s('type') ?? 'none',
+      title: s('title'),
+      alt: s('alt'),
+      text: s('text'),
+    );
+  }
+
+  /// The link address, if a link was pressed.
+  final String? link;
+
+  /// The image or media address.
+  final String? src;
+
+  /// image, video, audio or none.
+  final String type;
+  final String? title;
+  final String? alt;
+
+  /// The link's text.
+  final String? text;
+
+  bool get isImage => type == 'image' && src != null;
+  bool get isMedia => (type == 'video' || type == 'audio') && src != null;
+}
+
+/// Matches of a find in the page.
+class FindResult {
+  const FindResult({this.found = false, this.current = 0, this.total = 0});
+  final bool found;
+
+  /// 1-based number of the highlighted match.
+  final int current;
+  final int total;
 }

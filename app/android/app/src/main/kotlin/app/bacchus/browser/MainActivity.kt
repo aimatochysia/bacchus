@@ -5,7 +5,11 @@
 package app.bacchus.browser
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.print.PrintManager
+import android.view.KeyEvent
+import org.mozilla.geckoview.GeckoViewPrintDocumentAdapter
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -17,6 +21,50 @@ class MainActivity : FlutterFragmentActivity() {
     private var pendingOpen: MethodChannel.Result? = null
     /** Burn when leaving: the exit service runs while Bacchus is in front. */
     private var burnOnExit = false
+
+    /**
+     * Keyboard shortcuts (physical or Bluetooth keyboard). Checked here, before
+     * the page or a text field sees the key, so they work while a page has
+     * focus too. Everything else (Ctrl+C, Ctrl+V, ...) passes through.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val action = shortcutFor(event)
+        if (action != null) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) browser?.shortcut(action)
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun shortcutFor(e: KeyEvent): String? {
+        val ctrl = e.isCtrlPressed && !e.isAltPressed && !e.isMetaPressed
+        val shift = e.isShiftPressed
+        if (e.keyCode == KeyEvent.KEYCODE_F5 && !e.isCtrlPressed && !e.isAltPressed) return "reload"
+        if (e.isAltPressed && !e.isCtrlPressed && !shift) {
+            return when (e.keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> "back"
+                KeyEvent.KEYCODE_DPAD_RIGHT -> "forward"
+                else -> null
+            }
+        }
+        if (!ctrl) return null
+        return when (e.keyCode) {
+            KeyEvent.KEYCODE_T -> if (shift) "reopenTab" else "newTab"
+            KeyEvent.KEYCODE_N -> if (shift) "newPrivateTab" else null
+            KeyEvent.KEYCODE_W -> if (shift) null else "closeTab"
+            KeyEvent.KEYCODE_TAB -> if (shift) "prevTab" else "nextTab"
+            KeyEvent.KEYCODE_R -> if (shift) null else "reload"
+            KeyEvent.KEYCODE_F -> if (shift) null else "find"
+            KeyEvent.KEYCODE_L -> if (shift) null else "address"
+            KeyEvent.KEYCODE_H -> if (shift) null else "history"
+            KeyEvent.KEYCODE_J -> if (shift) null else "downloads"
+            KeyEvent.KEYCODE_B -> if (shift) null else "bookmarks"
+            KeyEvent.KEYCODE_D -> if (shift) null else "bookmark"
+            in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_8 -> if (shift) null else "tab${e.keyCode - KeyEvent.KEYCODE_0}"
+            KeyEvent.KEYCODE_9 -> if (shift) null else "tabLast"
+            else -> null
+        }
+    }
 
     override fun onResume() {
         super.onResume()
@@ -74,6 +122,52 @@ class MainActivity : FlutterFragmentActivity() {
                             "tabsCheck" to (intent?.getBooleanExtra("bacchus_tabs_check", false) == true),
                         ),
                     )
+                    // Print through Android's print screen (which can also
+                    // save a PDF), or save the page as a PDF file.
+                    "printPage" -> {
+                        val b = browser ?: return@setMethodCallHandler result.error("no_browser", null, null)
+                        b.pagePdf(call.argument<Int>("tab")) { stream, err ->
+                            runOnUiThread {
+                                if (stream == null) {
+                                    result.error("pdf", err, null)
+                                } else {
+                                    val pm = getSystemService(Context.PRINT_SERVICE) as PrintManager
+                                    pm.print(call.argument<String>("name") ?: "Bacchus page", GeckoViewPrintDocumentAdapter(stream, this), null)
+                                    result.success(null)
+                                }
+                            }
+                        }
+                    }
+                    "savePagePdf" -> {
+                        val b = browser ?: return@setMethodCallHandler result.error("no_browser", null, null)
+                        val name = (call.argument<String>("name") ?: "page").replace(Regex("[^A-Za-z0-9._ -]"), "_").take(80).ifBlank { "page" }
+                        b.pagePdf(call.argument<Int>("tab")) { stream, err ->
+                            if (stream == null) {
+                                runOnUiThread { result.error("pdf", err, null) }
+                                return@pagePdf
+                            }
+                            Thread {
+                                try {
+                                    // A temporary copy, deleted once saved (or cancelled).
+                                    val dir = java.io.File(cacheDir, PAGE_PDF_DIR).apply { mkdirs() }
+                                    val file = java.io.File(dir, "page-${System.currentTimeMillis()}.pdf")
+                                    stream.use { input -> file.outputStream().use { input.copyTo(it) } }
+                                    runOnUiThread {
+                                        pendingSave?.second?.error("superseded", "another save started", null)
+                                        pendingSave = file to result
+                                        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
+                                            .addCategory(Intent.CATEGORY_OPENABLE)
+                                            .setType("application/pdf")
+                                            .putExtra(Intent.EXTRA_TITLE, "$name.pdf")
+                                        @Suppress("DEPRECATION")
+                                        startActivityForResult(intent, REQUEST_SAVE)
+                                    }
+                                } catch (e: Exception) {
+                                    runOnUiThread { result.error("pdf", e.message, null) }
+                                }
+                            }.start()
+                        }
+                    }
                     "restart" -> {
                         result.success(null)
                         val intent = packageManager.getLaunchIntentForPackage(packageName)
@@ -144,7 +238,11 @@ class MainActivity : FlutterFragmentActivity() {
             REQUEST_SAVE -> {
                 val (source, result) = pendingSave ?: return
                 pendingSave = null
-                if (uri == null) return result.success(false)
+                val temp = (source as? java.io.File)?.takeIf { it.parentFile?.name == PAGE_PDF_DIR }
+                if (uri == null) {
+                    temp?.delete()
+                    return result.success(false)
+                }
                 try {
                     contentResolver.openOutputStream(uri, "wt")?.use { out ->
                         when (source) {
@@ -155,6 +253,8 @@ class MainActivity : FlutterFragmentActivity() {
                     result.success(true)
                 } catch (e: Exception) {
                     result.error("write_failed", e.message, null)
+                } finally {
+                    temp?.delete()
                 }
             }
             REQUEST_OPEN -> {
@@ -191,5 +291,6 @@ class MainActivity : FlutterFragmentActivity() {
         private const val REQUEST_SAVE = 4201
         private const val REQUEST_OPEN = 4202
         private const val MAX_OPEN_BYTES = 20 * 1024 * 1024
+        private const val PAGE_PDF_DIR = "pagepdf"
     }
 }
