@@ -54,6 +54,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
   }
 
   void _onPopup(PopupRequest req) {
+    if (_selfTest.running) {
+      _selfTest.popupBlocked(req);
+      return;
+    }
     switch (_policy.ruleFor(req.opener)) {
       case SitePopupRule.allow:
         _browser.openPopup(req.target);

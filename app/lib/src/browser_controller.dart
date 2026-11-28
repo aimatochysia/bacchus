@@ -31,6 +31,12 @@ class BrowserController extends ChangeNotifier {
   /// Called for every popup the engine blocked.
   void Function(PopupRequest request)? onPopup;
 
+  /// Raw report from the dev self-test page (JSON).
+  void Function(String json)? onSelfTestReport;
+
+  /// Every engine event, for the self-test debug log.
+  void Function(String event, Object? arg)? onEvent;
+
   Future<void> load(String url) => _channel.invokeMethod('load', {'url': url});
   Future<void> openPopup(String url) =>
       _channel.invokeMethod('openPopup', {'url': url});
@@ -39,8 +45,21 @@ class BrowserController extends ChangeNotifier {
   Future<void> reload() => _channel.invokeMethod('reload');
   Future<void> stop() => _channel.invokeMethod('stop');
 
+  Future<Map<String, Object?>> deviceInfo() async {
+    final m = await _channel.invokeMethod<Map>('deviceInfo');
+    return Map<String, Object?>.from(m ?? const {});
+  }
+
   Future<void> _onEvent(MethodCall call) async {
+    if (call.method != 'onSelfTestReport') {
+      onEvent?.call(call.method, call.arguments);
+    }
     switch (call.method) {
+      case 'onSelfTestReport':
+        onSelfTestReport?.call(call.arguments as String);
+        return;
+      case 'onAlert':
+        return;
       case 'onPageStart':
         url = call.arguments as String;
         loading = true;

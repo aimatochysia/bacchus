@@ -4,6 +4,7 @@
 
 package app.bacchus.browser
 
+import android.os.Build
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -11,6 +12,7 @@ import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSession.PromptDelegate.AlertPrompt
 import org.mozilla.geckoview.GeckoSession.PromptDelegate.PopupPrompt
 import org.mozilla.geckoview.GeckoSession.PromptDelegate.PromptResponse
 import org.mozilla.geckoview.GeckoSessionSettings
@@ -74,6 +76,18 @@ class BrowserChannel(messenger: BinaryMessenger, private val runtime: GeckoRunti
                 reportPopup(prompt.targetUri ?: "")
                 return GeckoResult.fromValue(prompt.confirm(AllowOrDeny.DENY))
             }
+
+            // The dev self-test page reports through alert(); only accepted
+            // from the bundled data: page, everything else is just dismissed.
+            override fun onAlertPrompt(session: GeckoSession, prompt: AlertPrompt): GeckoResult<PromptResponse> {
+                val msg = prompt.message ?: ""
+                if (msg.startsWith(SELFTEST_PREFIX) && currentUrl?.startsWith("data:") == true) {
+                    emit("onSelfTestReport", msg.removePrefix(SELFTEST_PREFIX))
+                } else {
+                    emit("onAlert", msg)
+                }
+                return GeckoResult.fromValue(prompt.dismiss())
+            }
         }
         session.open(runtime)
     }
@@ -114,7 +128,21 @@ class BrowserChannel(messenger: BinaryMessenger, private val runtime: GeckoRunti
             "forward" -> { session.goForward(); result.success(null) }
             "reload" -> { session.reload(); result.success(null) }
             "stop" -> { session.stop(); result.success(null) }
+            "deviceInfo" -> result.success(
+                mapOf(
+                    "android" to Build.VERSION.RELEASE,
+                    "sdk" to Build.VERSION.SDK_INT,
+                    "device" to "${Build.MANUFACTURER} ${Build.MODEL}",
+                    "abi" to (Build.SUPPORTED_ABIS.firstOrNull() ?: ""),
+                    "gecko" to org.mozilla.geckoview.BuildConfig.MOZ_APP_VERSION,
+                    "app" to BuildConfig.VERSION_NAME,
+                ),
+            )
             else -> result.notImplemented()
         }
+    }
+
+    companion object {
+        const val SELFTEST_PREFIX = "BACCHUS_SELFTEST:"
     }
 }

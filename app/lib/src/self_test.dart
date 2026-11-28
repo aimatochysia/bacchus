@@ -14,47 +14,59 @@ import 'browser_controller.dart';
 /// only offered there.
 const bool kDevBuild = bool.fromEnvironment('BACCHUS_DEV');
 
-const selfTestTitlePrefix = 'BACCHUS_SELFTEST:';
-
 enum TestStatus { pass, fail, info }
 
 class SelfTestResult {
-  const SelfTestResult(this.id, this.name, this.status, this.detail);
+  const SelfTestResult(
+    this.group,
+    this.id,
+    this.name,
+    this.status,
+    this.detail,
+  );
+  final String group;
   final String id;
   final String name;
   final TestStatus status;
   final String detail;
 
   static SelfTestResult fromJson(Map<String, dynamic> j) => SelfTestResult(
-    j['id'] as String,
-    j['name'] as String,
+    j['group'] as String? ?? 'Other',
+    j['id'] as String? ?? '?',
+    j['name'] as String? ?? '?',
     TestStatus.values.firstWhere(
       (s) => s.name == j['status'],
       orElse: () => TestStatus.info,
     ),
-    j['detail'] as String? ?? '',
+    j['detail']?.toString() ?? '',
   );
 }
 
-/// Parses the results the test page reports through its title.
-List<SelfTestResult>? parseSelfTestTitle(String title) {
-  if (!title.startsWith(selfTestTitlePrefix)) return null;
+/// What the test page reports: results plus its own log lines.
+class PageReport {
+  PageReport(this.results, this.log);
+  final List<SelfTestResult> results;
+  final List<String> log;
+}
+
+PageReport? parsePageReport(String json) {
   try {
-    final list =
-        jsonDecode(title.substring(selfTestTitlePrefix.length)) as List;
-    return list
+    final m = Map<String, dynamic>.from(jsonDecode(json) as Map);
+    final results = (m['results'] as List? ?? const [])
         .map(
           (e) => SelfTestResult.fromJson(Map<String, dynamic>.from(e as Map)),
         )
         .toList();
-  } on FormatException {
+    final log = (m['log'] as List? ?? const [])
+        .map((e) => e.toString())
+        .toList();
+    return PageReport(results, log);
+  } on Object {
     return null;
   }
 }
 
-const stripProbeUrl =
-    'https://example.com/?fbclid=bacchus&gclid=bacchus&utm_source=bacchus&keep=1';
-const httpsProbeUrl = 'http://example.com/';
+const _nav = 'Navigation';
 
 /// The test page follows a link carrying tracking tags. Passes when the tags
 /// are gone and the harmless `keep` parameter survived.
@@ -64,62 +76,95 @@ SelfTestResult checkStripped(String arrivedUrl) {
     'fbclid',
     'gclid',
     'utm_source',
+    'mc_eid',
   ].where(q.containsKey).toList();
   final ok = leftover.isEmpty && q['keep'] == '1';
   return SelfTestResult(
+    _nav,
     'strip',
     'Tracking tags removed from links',
     ok ? TestStatus.pass : TestStatus.fail,
     ok
         ? 'arrived at $arrivedUrl'
-        : 'still has ${leftover.join(', ')}: $arrivedUrl',
+        : 'left: ${leftover.isEmpty ? '(keep=1 lost)' : leftover.join(', ')} → $arrivedUrl',
   );
 }
+
+const httpsProbeUrl = 'http://example.com/';
 
 /// Loading an http:// address must end on https:// (HTTPS-Only mode).
 SelfTestResult checkHttpsUpgrade(String arrivedUrl) {
   final ok = arrivedUrl.startsWith('https://');
   return SelfTestResult(
+    _nav,
     'https',
-    'HTTP upgraded to HTTPS',
+    'http:// upgraded to https://',
     ok ? TestStatus.pass : TestStatus.fail,
     'arrived at $arrivedUrl',
   );
 }
 
-/// Pages that verify things the app can't check from inside a page.
+/// Pages that verify what a page can't check from inside.
 const externalChecks = <(String, String)>[
-  ('Encrypted DNS (Quad9)', 'https://on.quad9.net/'),
+  ('Encrypted DNS (should say you use Quad9)', 'https://on.quad9.net/'),
   (
     'Encrypted Client Hello (look for sni=encrypted)',
     'https://crypto.cloudflare.com/cdn-cgi/trace',
   ),
   ('WebRTC leaks', 'https://browserleaks.com/webrtc'),
   ('Fingerprint uniqueness', 'https://coveryourtracks.eff.org/'),
+  ('Ad blocking score', 'https://d3ward.github.io/toolz/adblock'),
 ];
 
-enum _Stage { idle, page, strip, https, done }
+enum Stage { idle, page, strip, https, done }
 
-/// Drives the self-test in the real browser view:
+/// Drives the self-test in the real browser view and keeps a debug log:
 /// 1. load the bundled test page and collect its in-engine results,
-/// 2. check the tracking-tagged link it follows,
-/// 3. load an http:// address and check it was upgraded.
+/// 2. check that its no-gesture popup was blocked and reported,
+/// 3. check the tracking-tagged link it follows,
+/// 4. load an http:// address and check it was upgraded.
 class SelfTestRun extends ChangeNotifier {
   SelfTestRun(this._browser);
 
   final BrowserController _browser;
   final List<SelfTestResult> results = [];
-  _Stage _stage = _Stage.idle;
+  final List<String> log = [];
+  Map<String, Object?> device = const {};
+  Stage stage = Stage.idle;
+  DateTime? _startedAt;
   bool _wasLoading = false;
+  bool _sawPopup = false;
   Timer? _timeout;
 
-  bool get running => _stage != _Stage.idle && _stage != _Stage.done;
-  bool get done => _stage == _Stage.done;
-  int get passed => results.where((r) => r.status == TestStatus.pass).length;
-  int get failed => results.where((r) => r.status == TestStatus.fail).length;
+  bool get running => stage != Stage.idle && stage != Stage.done;
+  bool get done => stage == Stage.done;
+  int count(TestStatus s) => results.where((r) => r.status == s).length;
+
+  void _log(String msg) {
+    final t = _startedAt == null
+        ? 0
+        : DateTime.now().difference(_startedAt!).inMilliseconds;
+    log.add('+${t}ms $msg');
+  }
 
   Future<void> start() async {
     results.clear();
+    log.clear();
+    _sawPopup = false;
+    _startedAt = DateTime.now();
+    _log('self-test started ${_startedAt!.toUtc().toIso8601String()}');
+    try {
+      device = await _browser.deviceInfo();
+    } on Object catch (e) {
+      device = {'error': '$e'};
+    }
+    _log('device $device');
+    _browser.onSelfTestReport = _onReport;
+    _browser.onEvent = (e, a) {
+      if (e != 'onProgress') _log('engine $e ${_short(a)}');
+    };
+    _browser.removeListener(_onBrowser);
+    _browser.addListener(_onBrowser);
     final html = await rootBundle.loadString('assets/selftest.html');
     final dataUrl = Uri.dataFromString(
       html,
@@ -127,23 +172,67 @@ class SelfTestRun extends ChangeNotifier {
       encoding: utf8,
       base64: true,
     );
-    _browser.removeListener(_onBrowser);
-    _browser.addListener(_onBrowser);
-    _enter(_Stage.page);
+    _enter(Stage.page);
     await _browser.load(dataUrl.toString());
   }
 
-  void _enter(_Stage stage) {
-    _stage = stage;
+  /// Called by the screen for popups while the test runs (no chip is shown).
+  void popupBlocked(PopupRequest req) {
+    _log('popup reported: ${req.target} from ${_short(req.opener)}');
+    if (req.target.contains('bacchus_popup=1')) _sawPopup = true;
+  }
+
+  static String _short(Object? o) {
+    final s = '$o';
+    return s.length > 160 ? '${s.substring(0, 157)}...' : s;
+  }
+
+  void _onReport(String json) {
+    if (stage != Stage.page) return;
+    final report = parsePageReport(json);
+    if (report == null) {
+      results.add(
+        const SelfTestResult(
+          'Self-test',
+          'report',
+          'Test page report readable',
+          TestStatus.fail,
+          'could not parse the page report (see log)',
+        ),
+      );
+      _log('bad report: ${_short(json)}');
+    } else {
+      results.addAll(report.results);
+      log.addAll(report.log.map((l) => 'page $l'));
+    }
+    // The popup was opened just before the report; give the engine a moment.
+    Future<void>.delayed(const Duration(milliseconds: 300), () {
+      results.add(
+        SelfTestResult(
+          'Popups',
+          'popup_app',
+          'Popup blocked and reported to Bacchus',
+          _sawPopup ? TestStatus.pass : TestStatus.fail,
+          _sawPopup ? 'blocked, chip would show' : 'no popup report received',
+        ),
+      );
+      _advance();
+    });
+  }
+
+  void _enter(Stage s) {
+    stage = s;
+    _log('stage ${s.name}');
     _timeout?.cancel();
     if (running) {
-      _timeout = Timer(const Duration(seconds: 30), () {
+      _timeout = Timer(const Duration(seconds: 90), () {
         results.add(
           SelfTestResult(
-            'timeout_${stage.name}',
-            'Step "${stage.name}" finished',
+            'Self-test',
+            'timeout_${s.name}',
+            'Step "${s.name}" finished',
             TestStatus.fail,
-            'timed out after 30 s (offline?)',
+            'timed out after 90 s (offline?)',
           ),
         );
         _advance();
@@ -153,16 +242,16 @@ class SelfTestRun extends ChangeNotifier {
   }
 
   void _advance() {
-    switch (_stage) {
-      case _Stage.page:
-        _enter(_Stage.strip);
-      case _Stage.strip:
-        _enter(_Stage.https);
+    switch (stage) {
+      case Stage.page:
+        _enter(Stage.strip);
+      case Stage.strip:
+        _enter(Stage.https);
         _browser.load(httpsProbeUrl);
-      case _Stage.https:
+      case Stage.https:
         _finish();
-      case _Stage.idle:
-      case _Stage.done:
+      case Stage.idle:
+      case Stage.done:
         break;
     }
   }
@@ -170,32 +259,56 @@ class SelfTestRun extends ChangeNotifier {
   void _onBrowser() {
     final pageStopped = _wasLoading && !_browser.loading;
     _wasLoading = _browser.loading;
-    switch (_stage) {
-      case _Stage.page:
-        final parsed = parseSelfTestTitle(_browser.title);
-        if (parsed != null) {
-          results.addAll(parsed);
-          _advance();
-        }
-      case _Stage.strip:
-        if (pageStopped && _browser.url.contains('example.com')) {
-          results.add(checkStripped(_browser.url));
-          _advance();
-        }
-      case _Stage.https:
-        if (pageStopped && _browser.url.contains('example.com')) {
-          results.add(checkHttpsUpgrade(_browser.url));
-          _advance();
-        }
-      case _Stage.idle:
-      case _Stage.done:
+    if (!pageStopped || !_browser.url.contains('example.com')) return;
+    switch (stage) {
+      case Stage.strip:
+        results.add(checkStripped(_browser.url));
+        _advance();
+      case Stage.https:
+        results.add(checkHttpsUpgrade(_browser.url));
+        _advance();
+      case Stage.page:
+      case Stage.idle:
+      case Stage.done:
         break;
     }
   }
 
   void _finish() {
     _browser.removeListener(_onBrowser);
-    _enter(_Stage.done);
+    _browser.onSelfTestReport = null;
+    _browser.onEvent = null;
+    _log(
+      'finished: ${count(TestStatus.pass)} pass, ${count(TestStatus.fail)} fail, ${count(TestStatus.info)} info',
+    );
+    _enter(Stage.done);
+  }
+
+  /// Plain-text report to copy or save and send back.
+  String report() {
+    final b = StringBuffer()
+      ..writeln('Bacchus self-test report')
+      ..writeln('started: ${_startedAt?.toUtc().toIso8601String()}')
+      ..writeln('device: $device')
+      ..writeln(
+        'summary: ${count(TestStatus.pass)} pass, ${count(TestStatus.fail)} fail, ${count(TestStatus.info)} info',
+      )
+      ..writeln();
+    String? group;
+    for (final r in results) {
+      if (r.group != group) {
+        group = r.group;
+        b.writeln('== $group ==');
+      }
+      b.writeln(
+        '[${r.status.name.toUpperCase()}] ${r.name} (${r.id}): ${r.detail}',
+      );
+    }
+    b
+      ..writeln()
+      ..writeln('== Debug log ==');
+    log.forEach(b.writeln);
+    return b.toString();
   }
 
   @override
@@ -204,4 +317,15 @@ class SelfTestRun extends ChangeNotifier {
     _browser.removeListener(_onBrowser);
     super.dispose();
   }
+}
+
+/// Saves text through the system file picker (Android). Returns false if the
+/// user cancelled.
+Future<bool> saveTextFile(String name, String text) async {
+  const ch = MethodChannel('bacchus/files');
+  return await ch.invokeMethod<bool>('saveText', {
+        'name': name,
+        'text': text,
+      }) ??
+      false;
 }
