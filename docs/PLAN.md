@@ -1,0 +1,421 @@
+# Bacchus: plan
+
+Bacchus is a privacy-first Android browser built on Mozilla's GeckoView engine.
+It aims to feel like a cross between DuckDuckGo (simple, one-tap "burn everything")
+and Brave (built-in shields that block ads, trackers and popups), with a local,
+encrypted, exportable password vault and **no data collection of any kind**.
+
+This document is the plan only. No code has been written yet.
+
+---
+
+## 1. Goals and non-goals
+
+### Goals
+
+1. **Zero data collection.** No telemetry, no crash reporting service, no analytics SDKs,
+   no accounts, no backend. The only network traffic Bacchus itself starts is fetching
+   filter-list updates, and that can be turned off.
+2. **Built-in shields** (on by default, toggleable per site):
+   - Ad and tracker blocking using EasyList/EasyPrivacy-style filter lists.
+   - A **strict popup blocker** with a small, non-blocking notification and per-site memory.
+   - Gecko's own Enhanced Tracking Protection (strict), Total Cookie Protection,
+     HTTPS-Only mode, Global Privacy Control, fingerprinting protection.
+3. **Built-in dark mode** (Dark Reader engine), toggleable globally and per site.
+4. **Encrypted local password vault**: saves and fills logins inside the browser,
+   encrypted with a master password, exportable and importable.
+5. **"Delete everything" (burn) button**: one tap wipes all browsing data and tabs.
+6. **Normal and private tabs**, side by side.
+
+### Non-goals (for v1)
+
+- Sync of any kind (no server means no sync; export/import covers moving devices).
+- iOS or desktop. GeckoView only exists for Android. The README says "multiplatform";
+  see open question Q1.
+- Acting as a system-wide Android Autofill provider for other apps (possible later).
+- Third-party WebExtension installs from addons.mozilla.org (possible later, see Q7).
+
+---
+
+## 2. Architecture
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│ Flutter UI shell (Dart)                                     │
+│  tabs · URL bar · menus · settings · vault UI · popup toast │
+└──────────────┬───────────────────────────────┬──────────────┘
+               │ platform channels / Pigeon    │ flutter_rust_bridge
+┌──────────────▼──────────────┐   ┌────────────▼──────────────┐
+│ Android host (Kotlin)       │   │ Rust core (bacchus-core)  │
+│  GeckoRuntime + sessions    │◄─►│  vault (Argon2id +        │
+│  delegates: navigation,     │JNI│   XChaCha20-Poly1305)     │
+│  prompt, autocomplete,      │   │  adblock engine           │
+│  content, progress          │   │   (Brave adblock-rust)    │
+│  built-in WebExtensions     │   │  site-settings store      │
+│  GeckoView platform view    │   │  filter-list updater      │
+└──────────────┬──────────────┘   └───────────────────────────┘
+               │
+┌──────────────▼──────────────┐
+│ Built-in WebExtensions (JS) │
+│  bacchus-shields: network   │
+│   + cosmetic blocking       │
+│  bacchus-dark: Dark Reader  │
+└─────────────────────────────┘
+```
+
+### 2.1 Engine: GeckoView (Kotlin)
+
+- Dependency: `org.mozilla.geckoview:geckoview` (release channel) from Mozilla's Maven.
+  We use it as a library; we do **not** fork mozilla-central. This keeps builds fast and
+  lets us pick up Gecko security updates by bumping a version. "Firefox fork" in the
+  pitch therefore means "Firefox engine", the same approach as Fenix, Focus and Mull's
+  upstream.
+- One `GeckoRuntime` per process. Each tab is a `GeckoSession`; private tabs use
+  `GeckoSessionSettings.Builder().usePrivateMode(true)`.
+- Delegates we implement:
+  - `NavigationDelegate`: URL changes, `onNewSession` (popup blocker), `onLoadRequest`.
+  - `PromptDelegate`: `onPopupPrompt` (popup blocker), alerts, file pickers, auth.
+  - `Autocomplete.StorageDelegate`: `onLoginFetch` / `onLoginSave` / `onLoginUsed`
+    are the hooks the vault plugs into (this is how Fenix saves passwords).
+  - `ContentBlocking.Delegate`: counts blocked trackers for the shields badge.
+  - `ProgressDelegate`, `ContentDelegate`, `MediaSessionDelegate` as usual.
+- Runtime settings at startup (hardened defaults):
+  - `contentBlocking`: ETP **strict**, cookie behavior "reject trackers and partition
+    foreign" (Total Cookie Protection), anti-tracking categories all on.
+  - `allowInsecureConnections = HTTPS_ONLY` (with a per-site "continue to HTTP" escape).
+  - `globalPrivacyControlEnabled = true`.
+  - `fingerprintingProtection = true` (and evaluate `privacy.resistFingerprinting`,
+    which breaks some sites; see Q5).
+  - `preferredColorScheme` follows the app theme (sites with native dark mode use it
+    before Dark Reader is needed).
+  - Telemetry and remote features off: no `telemetryDelegate`, crash handler not
+    registered, and prefs such as `toolkit.telemetry.*`, `datareporting.*`,
+    `network.captive-portal-service.enabled`, `network.connectivity-service.enabled`,
+    `browser.safebrowsing.*` (see Q4), `dom.push.enabled` set via a bundled
+    `geckoview-config.yaml` / user prefs.
+
+### 2.2 UI: Flutter shell
+
+- Flutter renders all browser chrome. The web content is a GeckoView embedded as an
+  Android **platform view**.
+- Communication with Kotlin via typed platform channels (Pigeon-generated, so Dart and
+  Kotlin share one schema).
+- **Main technical risk.** GeckoView renders into its own Surface. Embedding it in
+  Flutter via Hybrid Composition or Texture Layer composition can cost scroll
+  performance, keyboard/IME correctness and dynamic toolbar behavior. Milestone 0 is a
+  spike to measure this. If it is not good enough, the fallback is native Kotlin UI
+  (Jetpack Compose) for the browser screen, keeping Flutter only for settings and the
+  vault, or dropping Flutter entirely. See Q2.
+
+### 2.3 Rust core (`bacchus-core`) via flutter_rust_bridge
+
+Rust owns everything security- or performance-sensitive and platform-independent:
+
+- `vault`: password storage and crypto (section 3.4).
+- `shields`: adblock engine wrapper around Brave's `adblock` crate (section 3.1).
+- `sitesettings`: per-origin permissions (popup decisions, shields off, dark mode off,
+  HTTP allowed), stored in a small SQLite (or `redb`) file.
+- `lists`: filter-list download, ETag/If-Modified-Since caching, parsing and
+  serialized engine caching.
+
+Dart calls Rust through flutter_rust_bridge. Kotlin needs the same Rust code for the
+hot path (blocking decisions, login fetch), so the core is built as one `.so` with both
+FRB bindings and a thin JNI surface, sharing state in the same process.
+
+### 2.4 Built-in WebExtensions
+
+GeckoView supports bundled extensions via
+`runtime.webExtensionController.ensureBuiltIn("resource://android/assets/<ext>/", id)`.
+They can message the app through `WebExtension.MessageDelegate` (native messaging), so
+Kotlin and JS can talk without exposing anything to web pages.
+
+- `bacchus-shields`: `webRequest.onBeforeRequest` blocking listener + cosmetic
+  filtering content script (hiding ad elements, scriptlets).
+- `bacchus-dark`: Dark Reader engine as a content script, settings pushed from the app.
+
+---
+
+## 3. Feature modules
+
+### 3.1 Ad and tracker blocking ("Shields")
+
+Layers, cheapest first:
+
+1. **Gecko ETP strict** (built in, free): blocks known trackers, cryptominers and
+   fingerprinters using Mozilla's lists.
+2. **adblock-rust** with EasyList + EasyPrivacy + uBlock filters (+ regional lists
+   opt-in) for network blocking and cosmetic filtering. This is the same engine Brave
+   uses, so filter compatibility is high.
+
+Where the adblock engine runs is decided in M0 (Q3):
+
+- **Option A (preferred to try first): adblock-rust compiled to WASM inside the
+  `bacchus-shields` extension.** Blocking decisions stay inside Gecko's extension
+  process, no IPC per request. List updates are fetched by the app and passed in.
+- **Option B: engine in native Rust**, `onBeforeRequest` returns a Promise answered via
+  native messaging. Simpler to share with the app but adds latency per request.
+
+Per-site toggle: "Shields down for this site" stored in `sitesettings` and checked
+first. The toolbar shows a shield icon with a blocked-count badge; tapping it opens a
+DuckDuckGo-style privacy panel (what was blocked, toggles for this site).
+
+Filter lists are **downloaded from their publishers at runtime** (and on first launch),
+not bundled as source, which keeps licensing simple (section 6). A small snapshot may be
+bundled so blocking works offline on first run, with attribution.
+
+### 3.2 Strict popup blocker
+
+Behavior requested: whenever a site tries to open a popup or new tab, Bacchus does not
+open it and instead shows a **small notification in the top-right** that does not cover
+or block the page. It offers four actions:
+
+| Action        | Effect                                                                 | Remembered |
+|---------------|------------------------------------------------------------------------|------------|
+| **Trust site**| Open this one, and from now on allow all popups/new tabs from the site | Yes (site → allow) |
+| **Allow once**| Open this one only                                                      | No |
+| **Deny**      | Don't open this one (default if the notification times out)            | No |
+| **Block**     | Don't open this one, and silently block all future ones from the site  | Yes (site → block) |
+
+How it hooks into GeckoView:
+
+- **Popups without a user gesture** (classic spam popups) arrive at
+  `PromptDelegate.onPopupPrompt`. We answer allow/deny from the user's choice.
+- **Gesture-initiated new windows** (`window.open` on click, `target="_blank"`) arrive at
+  `NavigationDelegate.onNewSession(session, uri)`. Strict mode intercepts these too,
+  unless the site is trusted. This catches "click anywhere opens an ad tab" tricks.
+- Plain same-tab navigations are never intercepted.
+
+Notification UI:
+
+- A compact chip anchored top-right under the toolbar: favicon, "example.com wants to
+  open a popup", the target host, and the four actions (Trust / Allow once / Deny /
+  Block, with Deny/Block shown as icons if space is tight).
+- Non-modal: the page stays fully interactive underneath; the chip only occupies its own
+  small area. Multiple requests from the same page collapse into one chip with a count.
+- Auto-dismisses after ~8 seconds as **Deny**.
+- Sites set to **Block** show nothing except a small counter in the shields panel.
+
+Per-site memory:
+
+- Keyed by the **opener's site** (scheme + eTLD+1 by default, so `login.example.com`
+  and `www.example.com` share a decision). Exact-origin keying is an advanced option.
+- Stored in `sitesettings`; listed and editable in Settings → Site permissions → Popups.
+- Global default setting: Strict (ask for everything, default), Standard (only
+  non-gesture popups are blocked, like Firefox), Off.
+
+Technical caveat to resolve in M0 (Q6): `onNewSession` returns a `GeckoResult`. If we
+deny immediately and later "Allow once" by opening the URL ourselves, the popup loses
+its `window.opener` link, which breaks OAuth / "Sign in with X" / payment popups. The
+plan is to **hold the `GeckoResult` pending** while the chip is visible and complete it
+with a real new session if the user allows, so the opener link is kept. If Gecko does not
+tolerate long-pending results, fall back to deny + reopen, and recommend "Trust site" for
+login popups.
+
+### 3.3 Dark mode (Dark Reader)
+
+- Use the **`darkreader` library (MIT)**, the same engine as the Dark Reader extension,
+  inside the `bacchus-dark` built-in extension's content script. We drive it with
+  `DarkReader.enable(theme)` / `DarkReader.disable()` and push settings from the app via
+  native messaging. This avoids shipping the full Dark Reader extension UI and gives us
+  a native toggle.
+- Controls:
+  - Global toggle in the main menu (quick access) and in Settings.
+  - Per-site override: "Dark mode on / off for this site", stored in `sitesettings`.
+  - Brightness, contrast, sepia sliders (Dark Reader's theme options) in Settings.
+  - Mode: "Auto (follow system)", "Always", "Off".
+- If a site already supports `prefers-color-scheme: dark`, we prefer the site's own dark
+  theme and skip Dark Reader on it (configurable), which is faster and looks better.
+- Not applied in the vault UI or internal pages (those are Flutter and already themed).
+
+### 3.4 Password vault
+
+Crypto design (all in Rust, RustCrypto crates):
+
+- **Key derivation:** master password → Argon2id (`argon2` crate). Starting parameters
+  m = 64 MiB, t = 3, p = 1, tuned at setup time so unlock takes ~0.5–1 s on the device;
+  parameters and a 16-byte random salt are stored in the vault header.
+- **Key hierarchy:** the Argon2id output is a key-encryption key (KEK) that wraps a random
+  256-bit vault key. Changing the master password only re-wraps the vault key.
+- **Encryption:** XChaCha20-Poly1305 (`chacha20poly1305` crate), random 24-byte nonce per
+  write, vault header authenticated as associated data.
+- **Biometric unlock (optional):** the vault key is additionally wrapped by an Android
+  Keystore key that requires user authentication (`BiometricPrompt`,
+  `setUserAuthenticationRequired(true)`, invalidated on new enrollment). The master
+  password always works as fallback.
+- **Memory hygiene:** `zeroize` on keys and decrypted secrets, auto-lock after a
+  configurable timeout and when the app is backgrounded, `FLAG_SECURE` on vault screens
+  (no screenshots / recents thumbnail).
+- **Storage:** one encrypted file in app-private storage, written atomically
+  (write temp + fsync + rename). Excluded from Android cloud backup
+  (`android:allowBackup="false"`, `dataExtractionRules`).
+
+Browser integration via GeckoView `Autocomplete.StorageDelegate`:
+
+- `onLoginFetch(domain)` → if unlocked, return matching logins; if locked, show an
+  "Unlock to fill" prompt.
+- `onLoginSave` / `PromptDelegate.onLoginSave` → "Save password for example.com?"
+  bar with Save / Never for this site / Not now.
+- Login selection prompt when several accounts match.
+- Never fills in private tabs unless the user opts in. Never saves from private tabs by
+  default.
+
+Vault features: list, search, view (reveal requires re-auth), edit, delete, copy with
+clipboard auto-clear (30 s), password generator, notes field.
+
+Export / import:
+
+- **Encrypted export** (default): a `.bacchus` file in the same format as the vault,
+  protected by the master password or a separate export password. Saved through Android's
+  Storage Access Framework, so the user picks the location.
+- **Plain CSV export**: compatible with Firefox / Chrome / Bitwarden CSV, behind a
+  re-auth and a clear warning.
+- **Import**: `.bacchus` files and Firefox / Chrome / Bitwarden CSV.
+
+### 3.5 Delete everything (burn button)
+
+Placed on the main toolbar like DuckDuckGo's Fire button, with a short confirmation and
+animation. It:
+
+1. Closes all tabs (normal and private) and their `GeckoSession`s.
+2. Calls `GeckoRuntime.storageController.clearData(ClearFlags.ALL)`: cookies, cache,
+   site storage, permissions, history in Gecko, auth sessions.
+3. Clears Bacchus's own history, tab state and download list, and the app's cache dirs.
+4. Optionally (checkboxes, unchecked by default): site settings, and the **password
+   vault** (requires master password to confirm). See Q8.
+
+Extras: "Burn on exit" setting, and per-site "Forget this site" in the shields panel.
+
+### 3.6 Tabs, private mode, search
+
+- Tab switcher with separate Normal and Private groups; private tabs are burned when the
+  last one closes.
+- Default search engine DuckDuckGo; others selectable (Brave Search, Startpage, Mojeek,
+  custom). Search suggestions **off** by default (they send keystrokes to the engine).
+- Bookmarks and history stored locally (SQLite), included in the burn.
+- Downloads via GeckoView's download handling into the user-selected folder.
+
+---
+
+## 4. Privacy guarantees (how "no data collection" is enforced)
+
+- **No Google Play Services, Firebase, Sentry, or analytics SDKs.** A dependency check in
+  CI fails the build if one appears (e.g. checking the resolved Gradle dependency tree
+  and the APK for known trackers with a tool like Exodus' tracker signatures).
+- Gecko telemetry and remote services off (section 2.1).
+- The only outbound requests Bacchus itself makes: filter-list updates (configurable
+  interval or manual only). Everything else is the user's own browsing.
+- No crash uploads. Crashes can be written to a local log the user can choose to share
+  manually.
+- Builds aim to be reproducible and F-Droid compatible.
+- A `PRIVACY.md` lists every network request the app makes, kept up to date with code.
+
+---
+
+## 5. Repository layout (proposed)
+
+```
+bacchus/
+  app/                       Flutter app
+    lib/                     Dart UI (tabs, toolbar, settings, vault, popup chip)
+    android/                 Kotlin host: GeckoView integration, delegates, platform view
+  core/                      Rust workspace
+    bacchus-core/            FRB + JNI entry points
+    vault/                   crypto + storage
+    shields/                 adblock-rust wrapper (+ wasm target for Option A)
+    sitesettings/
+  extensions/
+    bacchus-shields/         built-in WebExtension (network + cosmetic blocking)
+    bacchus-dark/            built-in WebExtension (Dark Reader engine)
+  docs/
+    PLAN.md                  this file
+    PRIVACY.md               every network request the app makes
+    THIRD_PARTY_LICENSES.md
+  .github/workflows/         CI: Rust tests, Flutter tests, APK build, tracker check
+```
+
+---
+
+## 6. Licensing
+
+| Component | License | What it means for us |
+|---|---|---|
+| GeckoView | MPL-2.0 | Used as an unmodified library: fine in an app under any license. If we ever patch Gecko files, those files' changes must be published under MPL-2.0. |
+| adblock-rust (Brave) | MPL-2.0 | Same file-level copyleft; publish changes to its files. |
+| Dark Reader / `darkreader` npm | MIT | Keep its copyright and license notice in the app (About → Licenses) and in `THIRD_PARTY_LICENSES.md`. |
+| EasyList / EasyPrivacy | GPLv3+ or CC BY-SA 3.0+ (dual) | Download at runtime; if a snapshot is bundled, ship attribution and license text. |
+| uBlock Origin filter lists | GPLv3 | Same: download at runtime; bundle only with license text. |
+| Flutter, flutter_rust_bridge, RustCrypto crates | BSD-3 / MIT / Apache-2.0 | Permissive, notices only. |
+
+**Proposed Bacchus license: MPL-2.0**, matching GeckoView and adblock-rust, so the whole
+project has one consistent, F-Droid-friendly license while still allowing permissive
+dependencies. GPLv3 is the alternative if you want stronger copyleft (Q9).
+
+Branding: we must not use Firefox or Mozilla trademarks (name, logo) in the app. "Built on
+Mozilla GeckoView" in About is fine.
+
+---
+
+## 7. Milestones
+
+**M0 — Spikes (de-risk before building)**
+- Flutter + GeckoView platform view: scroll FPS, keyboard/IME, dynamic toolbar,
+  fullscreen video. Decide Flutter vs native browser screen (Q2).
+- adblock-rust as WASM in an extension vs native via messaging; measure page-load
+  overhead on a mid-range phone (Q3).
+- Popup blocker: can `onNewSession` stay pending while the chip is shown (Q6)?
+- Output: a short decision note appended to this plan.
+
+**M1 — Minimal private browser**
+- Single GeckoRuntime with hardened prefs, telemetry off.
+- Tabs (normal + private), URL bar, search, back/forward/reload, downloads.
+- Settings screen skeleton, `sitesettings` store.
+- CI: build APK, Rust + Flutter tests, tracker/dependency check.
+
+**M2 — Shields**
+- ETP strict + HTTPS-Only + GPC wired to settings.
+- adblock-rust network + cosmetic blocking, filter-list updater.
+- Shields panel with blocked counts and per-site toggle.
+- Strict popup blocker with the top-right chip and per-site memory.
+
+**M3 — Password vault**
+- Rust vault crate with tests (KDF, encrypt/decrypt round-trip, tamper detection,
+  password change, wrong password).
+- Setup / unlock / biometric unlock, auto-lock.
+- Save and fill via `Autocomplete.StorageDelegate`.
+- Vault UI, generator, encrypted export/import, CSV import/export.
+
+**M4 — Dark mode and burn**
+- `bacchus-dark` extension with global and per-site toggles and theme sliders.
+- Burn button, burn on exit, forget this site.
+
+**M5 — Release**
+- Polish, onboarding (3 screens: what Bacchus blocks, set up vault, pick search engine).
+- `PRIVACY.md`, `THIRD_PARTY_LICENSES.md`, About → Licenses.
+- Signed release build, reproducible-build check, F-Droid metadata, GitHub Releases.
+- Update strategy: track GeckoView release versions promptly (security).
+
+---
+
+## 8. Open questions
+
+1. **Platforms.** The README says "multiplatform", but GeckoView is Android only. Is v1
+   Android only? (Desktop would mean a different engine or a real Firefox fork.)
+2. **Flutter vs native UI.** Keep Flutter if the M0 spike shows smooth scrolling and
+   correct keyboard handling; otherwise go native Kotlin/Compose for the browser screen.
+   OK to decide based on the spike?
+3. **Adblock placement.** WASM-in-extension vs native Rust, decided by M0 measurements.
+4. **Safe Browsing.** Google Safe Browsing protects against phishing/malware but contacts
+   Google (hashed URL prefixes, list updates). Off by default, on by default, or not
+   offered?
+5. **Fingerprinting.** Gecko's `resistFingerprinting` is strongest but breaks some sites
+   (time zone, canvas, window size). Use the lighter fingerprinting protection by
+   default and offer "strict" as an option?
+6. **Popup "Allow once" for login popups.** If holding the request pending is not
+   reliable, is deny-and-reopen acceptable (with "Trust site" recommended for sign-in
+   flows)?
+7. **Extra extensions.** Should users be able to install their own add-ons later
+   (e.g. uBlock Origin), or keep Bacchus closed to built-ins only?
+8. **Burn scope.** Should "Delete everything" also delete the password vault by default,
+   or keep it behind an explicit checkbox (current plan)?
+9. **License.** MPL-2.0 (recommended) or GPLv3?
+10. **Name/branding and app id.** `app.bacchus.browser`? Icon?
