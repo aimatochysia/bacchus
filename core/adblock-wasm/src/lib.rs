@@ -11,6 +11,7 @@ use std::collections::HashSet;
 
 use adblock::lists::{FilterSet, ParseOptions};
 use adblock::request::Request;
+use adblock::resources::{PermissionMask, Resource};
 use adblock::Engine;
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
@@ -19,7 +20,11 @@ use wasm_bindgen::prelude::*;
 pub struct Shields {
     engine: Engine,
     rules: usize,
+    scriptlets: usize,
 }
+
+/// Permission bit for trusted scriptlets (uBO's `requiresTrust`).
+const TRUSTED: u8 = 1;
 
 #[derive(Serialize, Default, Debug, PartialEq, Eq)]
 pub struct Decision {
@@ -57,6 +62,16 @@ fn normalize_list(text: String) -> String {
 }
 
 impl Shields {
+    fn load_resources(&mut self, json: &str) {
+        if json.trim().is_empty() {
+            return;
+        }
+        if let Ok(list) = serde_json::from_str::<Vec<Resource>>(json) {
+            self.scriptlets = list.len();
+            self.engine.use_resources(list);
+        }
+    }
+
     pub fn decide(&self, url: &str, source: &str, request_type: &str) -> Decision {
         let Ok(req) = Request::new(url, source, request_type, "GET") else {
             return Decision::default();
@@ -73,11 +88,14 @@ impl Shields {
 #[wasm_bindgen]
 impl Shields {
     /// Builds an engine from filter list texts (EasyList syntax or hosts files).
+    /// `trusted[i] == 1` marks list `i` as trusted (uBO's own lists), which
+    /// may use trusted scriptlets. `resources` is the scriptlet JSON from
+    /// tool/build_scriptlets.mjs (empty: no scriptlets).
     #[wasm_bindgen(js_name = fromLists)]
-    pub fn from_lists(lists: Vec<String>) -> Shields {
+    pub fn from_lists(lists: Vec<String>, trusted: Vec<u8>, resources: &str) -> Shields {
         let mut set = FilterSet::new(false);
         let mut rules = 0;
-        for text in lists {
+        for (i, text) in lists.into_iter().enumerate() {
             let text = normalize_list(text);
             rules += text
                 .lines()
@@ -86,22 +104,53 @@ impl Shields {
                     !l.is_empty() && !l.starts_with('!') && !l.starts_with('#') || l.contains("##")
                 })
                 .count();
-            set.add_filter_list(text, ParseOptions::default());
+            let permissions = if trusted.get(i) == Some(&1) {
+                PermissionMask::from_bits(TRUSTED)
+            } else {
+                PermissionMask::default()
+            };
+            set.add_filter_list(
+                text,
+                ParseOptions {
+                    permissions,
+                    ..ParseOptions::default()
+                },
+            );
         }
-        Shields {
+        let mut s = Shields {
             engine: Engine::new_with_filter_set(set),
             rules,
-        }
+            scriptlets: 0,
+        };
+        s.load_resources(resources);
+        s
     }
 
-    /// Restores an engine saved with [Shields::serialize].
+    /// Restores an engine saved with [Shields::serialize]. Resources are not
+    /// part of the saved engine and are loaded again.
     #[wasm_bindgen(js_name = fromSerialized)]
-    pub fn from_serialized(bytes: &[u8], rules: usize) -> Result<Shields, JsError> {
+    pub fn from_serialized(
+        bytes: &[u8],
+        rules: usize,
+        resources: &str,
+    ) -> Result<Shields, JsError> {
         let mut engine = Engine::default();
         engine
             .deserialize(bytes)
             .map_err(|e| JsError::new(&format!("{e:?}")))?;
-        Ok(Shields { engine, rules })
+        let mut s = Shields {
+            engine,
+            rules,
+            scriptlets: 0,
+        };
+        s.load_resources(resources);
+        Ok(s)
+    }
+
+    /// Number of scriptlets available to `+js()` filters.
+    #[wasm_bindgen(getter)]
+    pub fn scriptlets(&self) -> usize {
+        self.scriptlets
     }
 
     pub fn serialize(&self) -> Vec<u8> {
@@ -143,10 +192,15 @@ mod tests {
 
     #[test]
     fn blocks_and_round_trips() {
-        let s = Shields::from_lists(vec![
-            "||ads.example^\n@@||ads.example/ok.js\n##.banner-ad\nnews.example##.promo\n".into(),
-            "0.0.0.0 tracker.example\n".into(),
-        ]);
+        let s = Shields::from_lists(
+            vec![
+                "||ads.example^\n@@||ads.example/ok.js\n##.banner-ad\nnews.example##.promo\n"
+                    .into(),
+                "0.0.0.0 tracker.example\n".into(),
+            ],
+            vec![],
+            "",
+        );
         assert!(s.rules >= 4);
         let d = s.decide(
             "https://ads.example/x.js",
@@ -184,11 +238,78 @@ mod tests {
         let h = s.hidden(vec!["banner-ad".into()], vec![], vec![]);
         assert!(h.contains(".banner-ad"), "{h}");
 
-        let restored = Shields::from_serialized(&s.serialize(), s.rules).unwrap();
+        let restored = Shields::from_serialized(&s.serialize(), s.rules, "").unwrap();
         assert!(
             restored
                 .decide("https://ads.example/y", "https://a.example/", "image")
                 .block
+        );
+    }
+
+    fn resources() -> String {
+        use base64::Engine as _;
+        let b = |t: &str| base64::engine::general_purpose::STANDARD.encode(t);
+        serde_json::json!([
+            {"name": "set-constant.js", "aliases": ["set.js"], "kind": {"mime": "application/javascript"},
+             "content": b("function setConstant(a, b) { safeSelf(); window[a] = b; }"),
+             "dependencies": ["safe-self.fn"]},
+            {"name": "safe-self.fn", "kind": {"mime": "fn/javascript"},
+             "content": b("function safeSelf() { return scriptletGlobals; }")},
+            {"name": "trusted-set.js", "kind": {"mime": "application/javascript"},
+             "content": b("function trustedSet(a) { window[a] = 1; }"), "permission": 1},
+        ])
+        .to_string()
+    }
+
+    #[test]
+    fn scriptlets_and_trust() {
+        let s = Shields::from_lists(
+            vec![
+                "video.example##+js(set, ads, 0)\nvideo.example##+js(trusted-set, x)\n".into(),
+                "other.example##+js(trusted-set, y)\n".into(),
+            ],
+            vec![1, 0],
+            &resources(),
+        );
+        assert_eq!(s.scriptlets(), 3);
+        let c = s.cosmetic("https://video.example/watch");
+        assert!(c.contains("setConstant"), "{c}");
+        assert!(c.contains("safeSelf"), "{c}");
+        assert!(
+            c.contains("trustedSet"),
+            "trusted list may use trusted scriptlets: {c}"
+        );
+        let o = s.cosmetic("https://other.example/");
+        assert!(!o.contains("trustedSet"), "untrusted list must not: {o}");
+
+        let restored = Shields::from_serialized(&s.serialize(), s.rules, &resources()).unwrap();
+        assert!(restored
+            .cosmetic("https://video.example/")
+            .contains("setConstant"));
+    }
+
+    /// With real data: BACCHUS_SCRIPTLETS=res.json BACCHUS_LIST=filters.txt
+    /// cargo test -p bacchus-adblock real_scriptlets -- --ignored
+    #[test]
+    #[ignore]
+    fn real_scriptlets() {
+        let res = std::fs::read_to_string(std::env::var("BACCHUS_SCRIPTLETS").unwrap()).unwrap();
+        let list = std::fs::read_to_string(std::env::var("BACCHUS_LIST").unwrap()).unwrap();
+        let s = Shields::from_lists(vec![list], vec![1], &res);
+        let url =
+            std::env::var("BACCHUS_URL").unwrap_or("https://www.youtube.com/watch?v=x".into());
+        let c = s.cosmetic(&url);
+        let v: serde_json::Value = serde_json::from_str(&c).unwrap();
+        let js = v["injected_script"].as_str().unwrap();
+        println!("{} scriptlets, {} bytes injected", s.scriptlets(), js.len());
+        if let Ok(out) = std::env::var("BACCHUS_DUMP") {
+            std::fs::write(out, js).unwrap();
+        }
+        let want = std::env::var("BACCHUS_EXPECT").unwrap_or("jsonPrune".into());
+        assert!(
+            js.contains(&want) || js.contains("json-prune"),
+            "{}",
+            &js[..js.len().min(400)]
         );
     }
 }

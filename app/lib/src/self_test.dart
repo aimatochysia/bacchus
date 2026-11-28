@@ -116,7 +116,30 @@ const externalChecks = <(String, String)>[
   ('Ad blocking score', 'https://d3ward.github.io/toolz/adblock'),
 ];
 
-enum Stage { idle, page, strip, https, dark, done }
+enum Stage { idle, page, strip, https, dark, scriptlets, done }
+
+/// Dev builds add one scriptlet filter for example.com (see
+/// tool/build_shields.sh), so the check runs on a light page. In other
+/// builds the page has no scriptlets and the check is only informational.
+const scriptletProbeUrl = 'https://example.com/?bacchus_scriptlet=1';
+
+/// uBO scriptlets were registered and ran before the page's own scripts:
+/// from the Shields status after the probe page loaded.
+SelfTestResult checkScriptlets(Map<String, dynamic> status) {
+  final inj = Map<String, dynamic>.from(
+    status['injection'] as Map? ?? const {},
+  );
+  final ok =
+      (inj['injected'] as num? ?? 0) > 0 && (inj['failed'] as num? ?? 0) == 0;
+  return SelfTestResult(
+    'Shields',
+    'scriptlets_run',
+    'Scriptlets run before page scripts (YouTube and anti-adblock fixes)',
+    ok ? TestStatus.pass : (kDevBuild ? TestStatus.fail : TestStatus.info),
+    '${status['scriptlets'] ?? 0} scriptlets; injected ${inj['injected'] ?? 0}, refused ${inj['failed'] ?? 0}, '
+        'hosts registered ${inj['registered'] ?? 0}${(inj['lastError'] ?? '') == '' ? '' : ', last error: ${inj['lastError']}'}',
+  );
+}
 
 const darkProbeUrl = 'https://example.com/?bacchus_dark=1';
 
@@ -165,20 +188,31 @@ SelfTestResult checkDark(Map<String, dynamic> status) {
 /// 2. check that its no-gesture popup was blocked and reported,
 /// 3. check the tracking-tagged link it follows,
 /// 4. load an http:// address and check it was upgraded,
-/// 5. force dark mode on, load a page and check Dark Reader darkened it.
+/// 5. force dark mode on, load a page and check Dark Reader darkened it,
+/// 6. load the scriptlet probe page and check a scriptlet ran there.
 class SelfTestRun extends ChangeNotifier {
-  SelfTestRun(this._browser, {this.appChecks, this.forceDark, this.waitReady});
+  SelfTestRun(
+    this._browser, {
+    this.appChecks,
+    this.forceDark,
+    this.waitReady,
+    this.shieldsStatus,
+  });
 
   /// Waits until blocking is ready (the engine compiles its lists on the
   /// first start), so the checks test it rather than the start-up.
   final Future<String> Function()? waitReady;
+
+  /// Fresh status from the Shields extension.
+  final Future<Map<String, dynamic>> Function()? shieldsStatus;
+  bool _stageChecked = false;
 
   /// Turns dark mode on for every site during the dark check (true), then
   /// back to the user's settings (false).
   final Future<void> Function(bool on)? forceDark;
 
   /// Checks of the app's own state (encrypted store, settings), run first.
-  final List<SelfTestResult> Function()? appChecks;
+  final Future<List<SelfTestResult>> Function()? appChecks;
 
   final BrowserController _browser;
   final List<SelfTestResult> results = [];
@@ -199,6 +233,8 @@ class SelfTestRun extends ChangeNotifier {
         ? 0
         : DateTime.now().difference(_startedAt!).inMilliseconds;
     log.add('+${t}ms $msg');
+    // Live in the device log too, so a run that never finishes can be traced.
+    if (kDevBuild) debugPrint('BACCHUS_LOG +${t}ms $msg');
   }
 
   Future<void> start() async {
@@ -237,7 +273,7 @@ class SelfTestRun extends ChangeNotifier {
       );
     }
     try {
-      final app = appChecks?.call() ?? const [];
+      final app = await appChecks?.call() ?? const <SelfTestResult>[];
       results.addAll(app);
       for (final r in app) {
         _log('app ${r.id} ${r.status.name} ${r.detail}');
@@ -300,7 +336,31 @@ class SelfTestRun extends ChangeNotifier {
       log.addAll(report.log.map((l) => 'page $l'));
     }
     // The popup was opened just before the report; give the engine a moment.
-    Future<void>.delayed(const Duration(milliseconds: 300), () {
+    Future<void>.delayed(const Duration(milliseconds: 300), () async {
+      final st = shieldsStatus;
+      if (st != null) {
+        final status = await st();
+        final n = (status['beaconsBlocked'] as num?)?.toInt() ?? 0;
+        final seen = (status['beaconProbe'] as List?)?.join('; ') ?? '';
+        results.add(
+          SelfTestResult(
+            'Privacy settings',
+            'beacon_blocked',
+            'Tracking beacons to other sites blocked',
+            // From the bundled data: test page Gecko may not hand the beacon
+            // to extensions at all; only a beacon Shields saw and let through
+            // is a failure.
+            n > 0
+                ? TestStatus.pass
+                : (seen.isEmpty ? TestStatus.info : TestStatus.fail),
+            n > 0
+                ? '$n blocked'
+                : seen.isEmpty
+                ? 'not measurable here: the engine did not pass the test page\'s beacon to Shields'
+                : 'the test beacon was not blocked (seen as $seen)',
+          ),
+        );
+      }
       results.add(
         SelfTestResult(
           'Popups',
@@ -316,6 +376,7 @@ class SelfTestRun extends ChangeNotifier {
 
   void _enter(Stage s) {
     stage = s;
+    _stageChecked = false;
     _log('stage ${s.name}');
     _timeout?.cancel();
     if (running) {
@@ -335,6 +396,31 @@ class SelfTestRun extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<int> _darkEnabled() async {
+    final start = DateTime.now();
+    for (var i = 0; i < 20; i++) {
+      final got = Completer<bool>();
+      _browser.onDarkStatus = (st) {
+        if (!got.isCompleted) got.complete(st['enabled'] == true);
+      };
+      try {
+        await _browser.darkStatus();
+        if (await got.future.timeout(
+          const Duration(seconds: 2),
+          onTimeout: () => false,
+        )) {
+          break;
+        }
+      } on Object {
+        break;
+      } finally {
+        _browser.onDarkStatus = null;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    return DateTime.now().difference(start).inMilliseconds;
+  }
+
   void _advance() {
     switch (stage) {
       case Stage.page:
@@ -345,9 +431,18 @@ class SelfTestRun extends ChangeNotifier {
       case Stage.https:
         if (forceDark == null) return _finish();
         _enter(Stage.dark);
-        forceDark!(true).then((_) => _browser.load(darkProbeUrl));
+        forceDark!(true).then((_) async {
+          // The setting reaches the extension asynchronously: load the probe
+          // page only once it reports dark mode on (at most 10 s).
+          _log('dark: waited ${await _darkEnabled()} ms for the setting');
+          if (stage == Stage.dark) _browser.load(darkProbeUrl);
+        });
       case Stage.dark:
         forceDark?.call(false);
+        if (shieldsStatus == null) return _finish();
+        _enter(Stage.scriptlets);
+        _browser.load(scriptletProbeUrl);
+      case Stage.scriptlets:
         _finish();
       case Stage.idle:
       case Stage.done:
@@ -358,16 +453,21 @@ class SelfTestRun extends ChangeNotifier {
   void _onBrowser() {
     final pageStopped = _wasLoading && !_browser.loading;
     _wasLoading = _browser.loading;
-    if (!pageStopped || !_browser.url.contains('example.com')) return;
+    if (!pageStopped || _stageChecked) return;
+    final host = Uri.tryParse(_browser.url)?.host ?? '';
+    if (!host.endsWith('example.com')) return;
     switch (stage) {
       case Stage.strip:
+        _stageChecked = true;
         results.add(checkStripped(_browser.url));
         _advance();
       case Stage.https:
+        _stageChecked = true;
         results.add(checkHttpsUpgrade(_browser.url));
         _advance();
       case Stage.dark:
         if (!_browser.url.contains('bacchus_dark=1')) return;
+        _stageChecked = true;
         // Give Dark Reader time to add its styles, then ask what it did.
         Future<void>.delayed(const Duration(seconds: 3), () {
           if (stage != Stage.dark) return;
@@ -379,6 +479,17 @@ class SelfTestRun extends ChangeNotifier {
             _advance();
           };
           _browser.darkStatus();
+        });
+      case Stage.scriptlets:
+        if (!_browser.url.contains('bacchus_scriptlet=1')) return;
+        _stageChecked = true;
+        Future<void>.delayed(const Duration(seconds: 2), () async {
+          if (stage != Stage.scriptlets) return;
+          final st = await shieldsStatus!();
+          if (stage != Stage.scriptlets) return;
+          _log('shields status $st');
+          results.add(checkScriptlets(st));
+          _advance();
         });
       case Stage.page:
       case Stage.idle:

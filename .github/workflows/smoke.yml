@@ -55,6 +55,8 @@ jobs:
         with:
           tool: wasm-bindgen@${{ steps.wb.outputs.version }}
       - name: Build Shields extension
+        env:
+          BACCHUS_DEV: "true"
         run: tool/build_shields.sh
       - name: Build release APK (x86_64, debug-signed)
         working-directory: app

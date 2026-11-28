@@ -7,6 +7,11 @@ plugins {
 }
 
 android {
+    // Keep folders that start with "_" in assets (uBlock Origin's _locales);
+    // the default pattern drops them. Hidden files stay out.
+    androidResources {
+        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
+    }
     namespace = "app.bacchus.browser"
     // GeckoView 161 needs compileSdk 37.2 (newer than Flutter's default).
     compileSdk = maxOf(37, flutter.compileSdkVersion)

@@ -80,8 +80,18 @@ class Shields(
         )
     }
 
+    /** "shields" (adblock-rust) or "ubo" (bundled uBlock Origin blocks). */
+    private var engine = "shields"
+
     fun configure(enabled: Boolean, shieldsOff: List<String>) {
-        config = JSONObject().put("type", "config").put("enabled", enabled).put("shieldsOff", JSONArray(shieldsOff))
+        config = JSONObject().put("type", "config").put("enabled", enabled)
+            .put("shieldsOff", JSONArray(shieldsOff)).put("engine", engine)
+        port?.postMessage(config)
+    }
+
+    fun setEngine(name: String) {
+        engine = name
+        config.put("engine", name)
         port?.postMessage(config)
     }
 

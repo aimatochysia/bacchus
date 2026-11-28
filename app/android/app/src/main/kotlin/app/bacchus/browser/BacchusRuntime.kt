@@ -90,6 +90,7 @@ object BacchusRuntime {
     )
 
     private const val RFP_FILE = "rfp-exempt.txt"
+    private val ALWAYS_EXEMPT = listOf("challenges.cloudflare.com")
 
     /** Hosts exempted from resistFingerprinting; read at engine start. */
     fun rfpExemptions(context: Context): List<String> =
@@ -103,7 +104,11 @@ object BacchusRuntime {
     }
 
     private fun writeConfig(context: Context): String {
-        val exempt = rfpExemptions(context)
+        // Cloudflare's challenge (Turnstile) runs in a frame from this host and
+        // fails ("incompatible browser extension or network configuration")
+        // when canvas, WebGL and the timezone are spoofed. Only that frame is
+        // relaxed; the site around it keeps full protection.
+        val exempt = (ALWAYS_EXEMPT + rfpExemptions(context)).distinct()
         val yaml = buildString {
             appendLine("prefs:")
             PREFS.forEach { (k, v) -> appendLine("  $k: $v") }

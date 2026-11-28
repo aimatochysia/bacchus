@@ -105,6 +105,13 @@ class AppSettings extends ChangeNotifier {
   set abuseChKey(String v) =>
       _set('abusech_key', v.trim().isEmpty ? null : v.trim());
 
+  /// Which engine blocks ads and trackers: 'shields' (built in) or 'ubo'
+  /// (the bundled uBlock Origin). Only one is active at a time.
+  String get blockingEngine =>
+      _get('blocking_engine') == 'ubo' ? 'ubo' : 'shields';
+  set blockingEngine(String v) =>
+      _set('blocking_engine', v == 'ubo' ? 'ubo' : null);
+
   /// Dark mode for web pages (Dark Reader), with its theme.
   bool get darkPages => _bool('dark_pages', false);
   set darkPages(bool v) => _set('dark_pages', '$v');

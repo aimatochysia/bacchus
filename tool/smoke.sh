@@ -45,6 +45,22 @@ if [ "$ok" = 1 ]; then
     grep "^\[FAIL\]" smoke/selftest.txt | while read -r line; do echo "::warning::self-test $line"; done
   else
     echo "No self-test report (release build without BACCHUS_DEV, or it never finished)"
+    echo "---- self-test progress ----"
+    timeout 60 adb logcat -d -s flutter:I | grep BACCHUS_LOG | tail -n 80 || true
+    echo "---- app threads and ANR ----"
+    timeout 30 adb shell dumpsys activity processes "$pkg" | grep -iE "anr|notResponding|crashing" | head -20 || true
+  fi
+  # Then a heavy page (YouTube) after the report, to catch freezes there.
+  if [ -s smoke/selftest.txt ] && [ "$ok" = 1 ]; then
+    for i in $(seq 1 18); do
+      if timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_YT_END"; then break; fi
+      if ! timeout 20 adb shell pidof "$pkg" >/dev/null; then ok=0; echo "process gone on YouTube"; break; fi
+      sleep 5
+    done
+    echo "---- heavy page (YouTube, informational: the CI emulator is often too slow for it) ----"
+    timeout 60 adb logcat -d -s flutter:I | sed -n 's/.*BACCHUS_YT \(.*\)$/\1/p' || true
+    timeout 30 adb shell top -b -n 1 -m 8 || true
+    timeout 30 adb exec-out screencap -p > smoke/youtube.png || true
   fi
   timeout 60 adb logcat -d -v threadtime > smoke/logcat.txt || true
   echo "---- web console (dev builds) ----"

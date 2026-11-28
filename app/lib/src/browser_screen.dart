@@ -119,6 +119,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     appChecks: _appChecks,
     forceDark: (on) => _shields.pushDark(force: on),
     waitReady: _waitShieldsReady,
+    shieldsStatus: _freshShieldsStatus,
   )..addListener(_onSelfTest);
 
   Future<String> _waitShieldsReady() async {
@@ -135,6 +136,27 @@ class _BrowserScreenState extends State<BrowserScreen> {
     return _shields.ready
         ? 'shields ready after $s s'
         : 'shields still not ready after $s s';
+  }
+
+  Future<Map<String, dynamic>> _freshShieldsStatus() async {
+    final before = _shields.status;
+    final got = Completer<void>();
+    void listener() {
+      if (!identical(_shields.status, before) && !got.isCompleted) {
+        got.complete();
+      }
+    }
+
+    _shields.addListener(listener);
+    try {
+      await _shields.refreshStatus();
+      await got.future.timeout(const Duration(seconds: 5), onTimeout: () {});
+    } on Object {
+      // Use what we have.
+    } finally {
+      _shields.removeListener(listener);
+    }
+    return _shields.status;
   }
 
   Store? get _store => widget.store;
@@ -168,6 +190,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
       }
     }
     _shields.push();
+    // Also turns a left-over uBlock Origin off when Shields is chosen.
+    _setBlockingEngine(_settings.blockingEngine, save: false);
     _syncKeyboard();
     _addressFocus.addListener(() {
       if (_addressFocus.hasFocus) {
@@ -184,6 +208,49 @@ class _BrowserScreenState extends State<BrowserScreen> {
       await _updateListsIfDue();
       if (kDevBuild) await _autoSelfTest();
     });
+  }
+
+  /// After the report (so a crash can't lose it): load YouTube, a heavy page
+  /// with many scriptlets, and log whether it finishes loading and what
+  /// Shields injected. tool/smoke.sh waits for BACCHUS_YT_END.
+  Future<void> _heavyPageCheck() async {
+    void log(String m) {
+      // ignore: avoid_print
+      print('BACCHUS_YT $m');
+    }
+
+    final start = DateTime.now();
+    final stopped = Completer<void>();
+    var wasLoading = false;
+    void listener() {
+      if (wasLoading && !_browser.loading && !stopped.isCompleted) {
+        stopped.complete();
+      }
+      wasLoading = _browser.loading;
+    }
+
+    _browser.addListener(listener);
+    try {
+      await _browser.load('https://www.youtube.com/');
+      await stopped.future.timeout(
+        const Duration(seconds: 90),
+        onTimeout: () => log('page still loading after 90 s'),
+      );
+      log(
+        'loaded ${_browser.url} after ${DateTime.now().difference(start).inSeconds} s',
+      );
+      await Future<void>.delayed(const Duration(seconds: 10));
+      final st = await _freshShieldsStatus();
+      log('injection ${st['injection']}');
+      log('blocked on page ${_browser.active?.blocked ?? 0}');
+    } on Object catch (e) {
+      log('error $e');
+    } finally {
+      _browser.removeListener(listener);
+      log('alive after ${DateTime.now().difference(start).inSeconds} s');
+      // ignore: avoid_print
+      print('BACCHUS_YT_END');
+    }
   }
 
   /// Dev builds started by the emulator smoke test run the self-test by
@@ -208,6 +275,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       }
       // ignore: avoid_print
       print('BACCHUS_REPORT_END');
+      _heavyPageCheck();
     }
 
     _selfTest.addListener(done);
@@ -415,9 +483,29 @@ class _BrowserScreenState extends State<BrowserScreen> {
         shields: _shields,
         popupsBlocked: _silentlyBlocked,
         onForgetSite: _forgetSite,
+        onOpenUbo: _openUbo,
       ),
     );
     _shields.refreshStatus().catchError((_) {});
+  }
+
+  /// Switches between Bacchus Shields and the bundled uBlock Origin. The
+  /// choice is saved only when the switch worked; returns the error if not.
+  Future<String?> _setBlockingEngine(String engine, {bool save = true}) async {
+    try {
+      final r = await _browser.setBlockingEngine(engine);
+      if (save && r.error == null) _settings.blockingEngine = r.engine;
+      await _shields.refreshStatus();
+      return r.error;
+    } on Object catch (e) {
+      return '$e';
+    }
+  }
+
+  Future<void> _openUbo() async {
+    final url = await _browser.uboDashboard();
+    if (url == null) return;
+    await _browser.newTab(url: url);
   }
 
   Future<void> _forgetSite(String url) async {
@@ -651,7 +739,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   }
 
   /// Self-test checks for the app's own storage and settings.
-  List<SelfTestResult> _appChecks() {
+  Future<List<SelfTestResult>> _appChecks() async {
     SelfTestResult r(
       String id,
       String name,
@@ -839,6 +927,42 @@ class _BrowserScreenState extends State<BrowserScreen> {
             : 'not ready: ${sh.status.isEmpty ? 'no status from the extension' : sh.status}',
       ),
     );
+    try {
+      final info = await _browser.deviceInfo();
+      final bundled = info['ubo_bundled'] == true;
+      out.add(
+        SelfTestResult(
+          'Shields',
+          'ubo_bundled',
+          'uBlock Origin engine bundled (Settings, Shields, Blocking engine)',
+          bundled ? TestStatus.pass : TestStatus.fail,
+          bundled
+              ? 'engine ${sh.engine}, uBO ${info['ubo_enabled'] == true ? 'on' : 'off'}'
+                    '${(info['ubo_error'] as String? ?? '').isEmpty ? '' : ', ${info['ubo_error']}'}'
+              : 'assets/ubo missing from this build',
+        ),
+      );
+    } on Object catch (e) {
+      out.add(
+        SelfTestResult(
+          'Shields',
+          'ubo_bundled',
+          'uBlock Origin engine bundled',
+          TestStatus.fail,
+          '$e',
+        ),
+      );
+    }
+    final scriptlets = (sh.status['scriptlets'] as num?)?.toInt() ?? 0;
+    out.add(
+      SelfTestResult(
+        'Shields',
+        'scriptlets',
+        'uBO scriptlets loaded (YouTube and anti-adblock fixes)',
+        scriptlets > 100 ? TestStatus.pass : TestStatus.fail,
+        '$scriptlets scriptlets',
+      ),
+    );
     out.add(
       SelfTestResult(
         'Shields',
@@ -1015,6 +1139,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
             onDarkChanged: _shields.pushDark,
             onKeyboardChanged: _syncKeyboard,
             onSelfTest: _selfTest.running ? null : _runSelfTest,
+            onBlockingEngine: _setBlockingEngine,
           ),
         );
       case _Menu.selfTest:

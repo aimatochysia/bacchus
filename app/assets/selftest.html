@@ -142,8 +142,13 @@ const PA = 'Privacy settings';
 async function privacyApis() {
   await check(PA, 'gpc', 'Global Privacy Control sent', () =>
     yes(navigator.globalPrivacyControl === true, 'navigator.globalPrivacyControl = ' + navigator.globalPrivacyControl));
-  await check(PA, 'beacon', 'Tracking beacons disabled', () =>
-    yes(typeof navigator.sendBeacon !== 'function', 'sendBeacon is ' + typeof navigator.sendBeacon));
+  // sendBeacon itself stays (removing it would make Bacchus stand out);
+  // Shields blocks beacons to other sites. The app checks that this one
+  // was blocked (beacon_blocked).
+  await check(PA, 'beacon', 'Beacon sent to another site', () => {
+    const queued = navigator.sendBeacon('https://example.org/?bacchus_beacon=1', 'x');
+    return ['info', 'sendBeacon returned ' + queued + ' (the app checks it was blocked)'];
+  });
   await check(PA, 'push', 'Web push disabled', () =>
     yes(!('PushManager' in window), 'PushManager ' + ('PushManager' in window ? 'present' : 'absent')));
   await check(PA, 'clipboard', 'Clipboard not readable without a tap', async () => {
@@ -198,8 +203,11 @@ const TRACKERS = [
   ['Quantcast', 'https://secure.quantserve.com/quant.js'],
   ['Mixpanel', 'https://cdn.mxpnl.com/libs/mixpanel-2-latest.min.js'],
   ['Segment', 'https://cdn.segment.com/analytics.js/v1/x/analytics.min.js'],
-  ['Cookie consent (OneTrust)', 'https://cdn.cookielaw.org/scripttemplates/otSDKStub.js'],
 ];
+// Consent managers are not blocked by the filter lists on purpose (sites
+// wait for them); their banners are rejected by Gecko's cookie banner
+// service instead. Reported, not judged.
+const CONSENT = ['Cookie consent (OneTrust)', 'https://cdn.cookielaw.org/scripttemplates/otSDKStub.js'];
 async function reachable(url) {
   await withTimeout(fetch(url, {mode: 'no-cors', cache: 'no-store', credentials: 'omit'}), 8000);
 }
@@ -221,6 +229,8 @@ async function trackers() {
     const id = 't_' + name.toLowerCase().replace(/[^a-z]+/g, '_');
     add(TB, id, 'Blocks ' + name, outcomes[i][0], outcomes[i][1]);
   });
+  try { await reachable(CONSENT[1]); add(TB, 'consent', CONSENT[0], 'info', 'loads; its banner is rejected automatically'); }
+  catch (e) { add(TB, 'consent', CONSENT[0], 'info', 'blocked (' + e.message + ')'); }
 }
 
 // ---------- Popups (checked by the app) ----------

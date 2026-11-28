@@ -2,10 +2,12 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-// Hides ad and cookie-banner elements (cosmetic filters) and relays the
-// tab's blocked count to the app.
+// Hides ad and cookie-banner elements (cosmetic filters), runs the page's
+// uBO scriptlets, and relays the tab's blocked count to the app.
 "use strict";
 (() => {
+  // Bot checks (Cloudflare's challenge frame) fail when their page is changed.
+  if (location.hostname === "challenges.cloudflare.com") return;
   const isTop = window === window.top;
   let style = null;
   let exceptions = [];
@@ -72,10 +74,30 @@
       .catch(() => {});
   }
 
+  // Same as injectorSource in background.js: runs the page's scriptlets in
+  // the page itself, unless the content script registered for this host
+  // already did at document_start.
+  function injectScriptlets(code) {
+    if (!code || window.__bacchusScriptlets) return;
+    window.__bacchusScriptlets = true;
+    const id = "__bacchus_" + Math.random().toString(36).slice(2);
+    const s = document.createElement("script");
+    s.textContent = "(function(){try{window." + id + "=1}catch(e){}\nconst scriptletGlobals={};\n" + code + "\n})();";
+    (document.head || document.documentElement).appendChild(s);
+    s.remove();
+    let ok = false;
+    try {
+      ok = window.wrappedJSObject[id] === 1;
+      delete window.wrappedJSObject[id];
+    } catch (e) {}
+    browser.runtime.sendMessage({ type: "injected", ok, early: false }).catch(() => {});
+  }
+
   browser.runtime
     .sendMessage({ type: "cosmetic", url: location.href })
     .then((r) => {
       if (!r || r.off) return;
+      injectScriptlets(r.injected_script);
       exceptions = r.exceptions || [];
       addSelectors(r.hide_selectors || []);
       if (r.generichide) return;

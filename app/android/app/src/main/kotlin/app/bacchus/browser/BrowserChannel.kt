@@ -114,6 +114,7 @@ class BrowserChannel(
     private val downloads = Downloads(runtimeContext) { m, a -> channel.invokeMethod(m, a) }
     private val executor by lazy { GeckoWebExecutor(runtime) }
     private val dark = DarkMode(runtime) { status -> channel.invokeMethod("onDarkStatus", status) }
+    private val ubo = Ubo(runtime)
     private val shields = Shields(runtime) { status -> channel.invokeMethod("onShieldsStatus", status) }
 
     init {
@@ -434,6 +435,19 @@ class BrowserChannel(
             "downloadCancel" -> { call.argument<Int>("id")?.let(downloads::cancel); result.success(null) }
             "downloadDiscard" -> { call.argument<Int>("id")?.let(downloads::discard); result.success(null) }
             "fetch" -> fetch(call, result)
+            // One engine at a time: uBO is enabled before Shields stands
+            // down, and disabled after Shields takes over again.
+            "blockingEngine" -> {
+                val useUbo = call.argument<String>("engine") == "ubo"
+                if (!useUbo) shields.setEngine("shields")
+                ubo.setEnabled(useUbo) { err ->
+                    main.post {
+                        if (useUbo) shields.setEngine(if (err == null) "ubo" else "shields")
+                        result.success(mapOf("engine" to (if (useUbo && err == null) "ubo" else "shields"), "error" to err))
+                    }
+                }
+            }
+            "uboDashboard" -> result.success(ubo.dashboardUrl)
             "shieldsConfig" -> {
                 shields.configure(
                     call.argument<Boolean>("enabled") != false,
@@ -497,6 +511,9 @@ class BrowserChannel(
                     "app" to BuildConfig.VERSION_NAME,
                     "dark_connected" to dark.connected,
                     "dark_error" to (dark.error ?: ""),
+                    "ubo_bundled" to (appContext.assets.list("ubo")?.contains("manifest.json") == true),
+                    "ubo_enabled" to ubo.enabled,
+                    "ubo_error" to (ubo.error ?: ""),
                 ),
             )
             else -> result.notImplemented()
