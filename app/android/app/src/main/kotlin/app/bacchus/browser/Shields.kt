@@ -4,6 +4,7 @@
 
 package app.bacchus.browser
 
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import org.mozilla.geckoview.GeckoResult
@@ -41,6 +42,7 @@ class Shields(
                 }
             }
             .accept({ ext ->
+                Log.i(TAG, "installed ${ext?.metaData?.version}, private ${ext?.metaData?.allowedInPrivateBrowsing}")
                 if (ext == null) return@accept
                 extension = ext
                 ext.setMessageDelegate(appDelegate, "bacchus")
@@ -48,6 +50,7 @@ class Shields(
                 pendingSessions.clear()
             }, { e ->
                 error = e?.message ?: "install failed"
+                Log.w(TAG, "install failed: $error")
                 onStatus(mapOf("ready" to false, "errors" to mapOf("install" to error)))
             })
     }
@@ -114,12 +117,14 @@ class Shields(
         }
 
         override fun onDisconnect(port: WebExtension.Port) {
+            Log.i(TAG, "port disconnected (current ${this@Shields.port === port})")
             if (this@Shields.port === port) this@Shields.port = null
         }
     }
 
     private val appDelegate = object : WebExtension.MessageDelegate {
         override fun onConnect(port: WebExtension.Port) {
+            Log.i(TAG, "port connected")
             this@Shields.port = port
             port.setDelegate(portDelegate)
             port.postMessage(config)
@@ -128,6 +133,7 @@ class Shields(
 
     companion object {
         const val ID = "shields@bacchus.app"
+        private const val TAG = "bacchus-shields"
         const val URI = "resource://android/assets/flutter_assets/assets/extensions/shields/"
 
         /** JSON from the extension → values the Flutter codec can send. */

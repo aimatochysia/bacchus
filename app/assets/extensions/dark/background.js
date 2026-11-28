@@ -94,7 +94,9 @@ function status() {
 function connect() {
   try {
     port = browser.runtime.connectNative("bacchus");
+    console.log("[bacchus-dark] port opened");
   } catch (e) {
+    console.log("[bacchus-dark] connectNative failed", String(e && e.message || e));
     port = null;
     return;
   }
@@ -104,6 +106,7 @@ function connect() {
   let answered = false;
   setTimeout(() => {
     if (!answered && port === mine) {
+      console.log("[bacchus-dark] no config from the app in 3 s, reconnecting");
       diag.reconnects = (diag.reconnects || 0) + 1;
       try {
         mine.disconnect();
@@ -119,6 +122,7 @@ function connect() {
       config.sites = m.sites || {};
       config.zoom = m.zoom || {};
       config.privateZoom = m.privateZoom || {};
+      console.log("[bacchus-dark] config, enabled", !!config.enabled);
       broadcast();
     } else if (m && m.type === "status?") {
       // Ask every page for a fresh report, then answer.
@@ -126,7 +130,8 @@ function connect() {
       setTimeout(() => port && port.postMessage(status()), 500);
     }
   });
-  port.onDisconnect.addListener(() => {
+  port.onDisconnect.addListener((p) => {
+    console.log("[bacchus-dark] port closed", String((p && p.error && p.error.message) || ""));
     port = null;
     setTimeout(connect, 1000);
   });

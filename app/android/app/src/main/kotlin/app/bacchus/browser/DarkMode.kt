@@ -4,6 +4,7 @@
 
 package app.bacchus.browser
 
+import android.util.Log
 import org.json.JSONObject
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
@@ -36,7 +37,13 @@ class DarkMode(
                     runtime.webExtensionController.setAllowedInPrivateBrowsing(ext, true)
                 }
             }
-            .accept({ ext -> ext?.setMessageDelegate(delegate, "bacchus") }, { e -> error = e?.message })
+            .accept({ ext ->
+                Log.i(TAG, "installed ${ext?.metaData?.version}, private ${ext?.metaData?.allowedInPrivateBrowsing}")
+                ext?.setMessageDelegate(delegate, "bacchus")
+            }, { e ->
+                error = e?.message
+                Log.w(TAG, "install failed: $error")
+            })
     }
 
     /** [json] is the config map from Flutter (enabled, brightness, ..., sites). */
@@ -53,6 +60,7 @@ class DarkMode(
 
     private val delegate = object : WebExtension.MessageDelegate {
         override fun onConnect(p: WebExtension.Port) {
+            Log.i(TAG, "port connected")
             port = p
             p.setDelegate(object : WebExtension.PortDelegate {
                 override fun onPortMessage(message: Any, port: WebExtension.Port) {
@@ -68,6 +76,7 @@ class DarkMode(
                 }
 
                 override fun onDisconnect(port: WebExtension.Port) {
+                    Log.i(TAG, "port disconnected (current ${this@DarkMode.port === port})")
                     if (this@DarkMode.port === port) this@DarkMode.port = null
                 }
             })
@@ -77,6 +86,7 @@ class DarkMode(
 
     companion object {
         const val ID = "dark@bacchus.app"
+        private const val TAG = "bacchus-dark"
         const val URI = "resource://android/assets/flutter_assets/assets/extensions/dark/"
     }
 }
