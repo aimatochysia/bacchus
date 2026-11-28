@@ -112,15 +112,18 @@ class ShieldsController extends ChangeNotifier {
     await pushDark();
   }
 
-  Future<void> pushDark() async {
+  /// Sends the dark mode settings to the engine. [force] turns it on for
+  /// every site, ignoring per-site choices (self-test only).
+  Future<void> pushDark({bool force = false}) async {
     final s = _settings;
     final sites = <String, bool>{
-      for (final e in _sites.entries)
-        if (e.value['dark_mode'] is bool) e.key: e.value['dark_mode'] as bool,
+      if (!force)
+        for (final e in _sites.entries)
+          if (e.value['dark_mode'] is bool) e.key: e.value['dark_mode'] as bool,
     };
     try {
       await _browser.darkConfig({
-        'enabled': s?.darkPages ?? false,
+        'enabled': force || (s?.darkPages ?? false),
         'brightness': s?.darkBrightness ?? 100,
         'contrast': s?.darkContrast ?? 100,
         'sepia': s?.darkSepia ?? 0,

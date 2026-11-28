@@ -20,7 +20,8 @@ import org.mozilla.geckoview.GeckoSession.PromptDelegate.PromptResponse
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.GeckoWebExecutor
-import android.content.res.Configuration
+import android.hardware.input.InputManager
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -37,7 +38,7 @@ import org.mozilla.geckoview.WebResponse
  *
  * Flutter → Kotlin: newTab, closeTab, selectTab, load, back, forward, reload,
  * stop, deviceInfo. Kotlin → Flutter (all with a `tab` id): onPageStart,
- * onPageStop, onProgress, onCanGoBack, onCanGoForward, onTitle,
+ * onPageStop, onLocation, onProgress, onCanGoBack, onCanGoForward, onTitle,
  * onPopupBlocked, onSelfTestReport, onAlert.
  *
  * Every popup and new-window request is denied here and reported to Flutter,
@@ -63,9 +64,43 @@ class BrowserChannel(
     /** Built-in (Rust) keyboard instead of the system one (PLAN.md 3.9). */
     private var builtInKeyboard = true
 
-    private fun physicalKeyboard(): Boolean {
-        val c = appContext.resources.configuration
-        return c.keyboard != Configuration.KEYBOARD_NOKEYS && c.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
+    private val inputManager = runtimeContext.getSystemService(android.content.Context.INPUT_SERVICE) as InputManager
+
+    /**
+     * A real typing keyboard is attached (USB, Bluetooth, keyboard cover).
+     * Asked from the input devices themselves: the app's Configuration can
+     * stay stale after a keyboard is unplugged.
+     */
+    private fun physicalKeyboard(): Boolean = InputDevice.getDeviceIds().any { id ->
+        val d = InputDevice.getDevice(id) ?: return@any false
+        val external = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || d.isExternal
+        !d.isVirtual && external && d.isEnabledCompat() &&
+            d.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC &&
+            (d.sources and InputDevice.SOURCE_KEYBOARD) == InputDevice.SOURCE_KEYBOARD
+    }
+
+    private fun InputDevice.isEnabledCompat() =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1 || isEnabled
+
+    private var lastPhysical: Boolean? = null
+
+    /** Tells Flutter when a keyboard comes or goes. */
+    private val keyboardListener = object : InputManager.InputDeviceListener {
+        override fun onInputDeviceAdded(deviceId: Int) = keyboardChanged()
+        override fun onInputDeviceRemoved(deviceId: Int) = keyboardChanged()
+        override fun onInputDeviceChanged(deviceId: Int) = keyboardChanged()
+    }
+
+    private fun keyboardChanged() {
+        val now = physicalKeyboard()
+        if (now == lastPhysical) return
+        lastPhysical = now
+        // A page input that has focus asks again for the right keyboard.
+        selected?.let { tabs[it] }?.let { t ->
+            t.input = null
+            if (now) emit(t, "onKeyboard", false)
+        }
+        channel.invokeMethod("onPhysicalKeyboard", mapOf("value" to now))
     }
 
     private fun useBuiltIn() = builtInKeyboard && !physicalKeyboard()
@@ -78,11 +113,13 @@ class BrowserChannel(
     private val appContext = runtimeContext
     private val downloads = Downloads(runtimeContext) { m, a -> channel.invokeMethod(m, a) }
     private val executor by lazy { GeckoWebExecutor(runtime) }
-    private val dark = DarkMode(runtime)
+    private val dark = DarkMode(runtime) { status -> channel.invokeMethod("onDarkStatus", status) }
     private val shields = Shields(runtime) { status -> channel.invokeMethod("onShieldsStatus", status) }
 
     init {
         channel.setMethodCallHandler(this)
+        lastPhysical = physicalKeyboard()
+        inputManager.registerInputDeviceListener(keyboardListener, android.os.Handler(android.os.Looper.getMainLooper()))
         shields.start()
         dark.start()
         // Saved logins come from the vault in the Rust core, through Flutter.
@@ -191,6 +228,19 @@ class BrowserChannel(
                 emit(tab, "onProgress", progress)
         }
         s.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            // The address actually shown: after redirects, the https upgrade,
+            // query stripping, and same-document navigations (YouTube).
+            override fun onLocationChange(
+                session: GeckoSession,
+                url: String?,
+                perms: List<GeckoSession.PermissionDelegate.ContentPermission>,
+                hasUserGesture: Boolean,
+            ) {
+                if (url == null) return
+                tab.url = url
+                emit(tab, "onLocation", url)
+            }
+
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) =
                 emit(tab, "onCanGoBack", canGoBack)
 
@@ -325,6 +375,7 @@ class BrowserChannel(
     }
 
     fun close() {
+        inputManager.unregisterInputDeviceListener(keyboardListener)
         downloads.discardAll()
         channel.setMethodCallHandler(null)
         view?.releaseSession()
@@ -433,6 +484,7 @@ class BrowserChannel(
                 dark.configure((call.arguments as? Map<String, Any?>) ?: emptyMap())
                 result.success(null)
             }
+            "darkStatus" -> { dark.requestStatus(); result.success(null) }
             "shieldsUpdate" -> { shields.update(); result.success(null) }
             "shieldsStatus" -> { shields.requestStatus(); result.success(null) }
             "deviceInfo" -> result.success(

@@ -100,6 +100,11 @@ class AppSettings extends ChangeNotifier {
   set virusTotalKey(String v) =>
       _set('virustotal_key', v.trim().isEmpty ? null : v.trim());
 
+  /// The user's own abuse.ch Auth-Key, for the MalwareBazaar hash list.
+  String get abuseChKey => _get('abusech_key') ?? '';
+  set abuseChKey(String v) =>
+      _set('abusech_key', v.trim().isEmpty ? null : v.trim());
+
   /// Dark mode for web pages (Dark Reader), with its theme.
   bool get darkPages => _bool('dark_pages', false);
   set darkPages(bool v) => _set('dark_pages', '$v');

@@ -117,6 +117,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   late final SelfTestRun _selfTest = SelfTestRun(
     _browser,
     appChecks: _appChecks,
+    forceDark: (on) => _shields.pushDark(force: on),
   )..addListener(_onSelfTest);
 
   Store? get _store => widget.store;
@@ -152,11 +153,65 @@ class _BrowserScreenState extends State<BrowserScreen> {
     _shields.push();
     _syncKeyboard();
     _addressFocus.addListener(() {
-      if (_addressFocus.hasFocus) _syncKeyboard();
+      if (_addressFocus.hasFocus) {
+        _syncKeyboard();
+      } else {
+        // Leaving the bar without going anywhere: show the address again.
+        _address.text = displayUrl(_browser.url, query: _browser.active?.query);
+      }
       setState(() {});
     });
+    _browser.onPhysicalKeyboard = _onPhysicalKeyboard;
     _shields.pushDark();
-    _ensureTab().then((_) => _updateListsIfDue());
+    _ensureTab().then((_) async {
+      await _updateListsIfDue();
+      if (kDevBuild) await _autoSelfTest();
+    });
+  }
+
+  /// Dev builds started by the emulator smoke test run the self-test by
+  /// themselves and print the report to the log (tool/smoke.sh reads it).
+  Future<void> _autoSelfTest() async {
+    final Map<Object?, Object?>? opts;
+    try {
+      opts = await const MethodChannel('bacchus/app')
+          .invokeMethod<Map<Object?, Object?>>('launchOptions');
+    } on Object {
+      return;
+    }
+    if (opts?['selftest'] != true || !mounted) return;
+    _settings.onboarded = true;
+    void done() {
+      if (!_selfTest.done) return;
+      _selfTest.removeListener(done);
+      // One line per log entry: logcat cuts long lines.
+      for (final line in _selfTest.report().split('\n')) {
+        // ignore: avoid_print
+        print('BACCHUS_REPORT $line');
+      }
+      // ignore: avoid_print
+      print('BACCHUS_REPORT_END');
+    }
+
+    _selfTest.addListener(done);
+    _runSelfTest();
+  }
+
+  /// A keyboard was plugged in or out (also Bluetooth).
+  void _onPhysicalKeyboard(bool connected) {
+    if (connected == _physicalKeyboard) return;
+    setState(() => _physicalKeyboard = connected);
+    // The address field picked its keyboard when it got focus: give the
+    // focus back so the right keyboard (or none) comes up now.
+    if (_addressFocus.hasFocus) {
+      final typed = _address.value;
+      _addressFocus.unfocus();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _address.value = typed;
+        _addressFocus.requestFocus();
+      });
+    }
   }
 
   Future<void> _syncKeyboard() async {
@@ -172,7 +227,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   Future<void> _updateListsIfDue({bool force = false}) async {
     if (!_safety.available || (!force && !_settings.listsDue)) return;
-    final n = await _safety.update((url) => _browser.fetch(url));
+    final n = await _safety.update(
+      (url, {headers}) => _browser.fetch(url, headers: headers),
+      abuseKey: _settings.abuseChKey,
+    );
     if (n > 0) _settings.listsUpdated = DateTime.now();
   }
 
@@ -488,9 +546,25 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
   }
 
+  /// The tab whose address the bar shows, to notice tab switches.
+  int? _addressTab;
+
   void _onBrowserChanged() {
-    if (!_addressFocus.hasFocus) {
-      _address.text = displayUrl(_browser.url, query: _browser.active?.query);
+    final shown = displayUrl(_browser.url, query: _browser.active?.query);
+    final id = _browser.active?.id;
+    if (id != _addressTab) {
+      // Another tab (new, switched, or after Burn): never keep text typed
+      // for the previous one.
+      _addressTab = id;
+      _address.text = shown;
+      if (_addressFocus.hasFocus) {
+        _address.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: shown.length,
+        );
+      }
+    } else if (!_addressFocus.hasFocus && _address.text != shown) {
+      _address.text = shown;
     }
     if (_browser.tabs.isEmpty) _ensureTab();
     _blocked.removeWhere((id, _) => _browser.tab(id) == null);
@@ -615,21 +689,56 @@ class _BrowserScreenState extends State<BrowserScreen> {
       ),
     );
     final c = _safety.counts;
+    final updated =
+        'updated ${_settings.listsUpdated?.toIso8601String() ?? 'never'}';
+    String err(String list) => _safety.lastError[list] == null
+        ? ''
+        : '; error: ${_safety.lastError[list]}';
+    // Every list must have entries: an empty one protects against nothing.
+    SelfTestResult list(String id, String name, int n, String what) =>
+        SelfTestResult(
+          'Safety lists',
+          id,
+          name,
+          _safety.available && n > 0 ? TestStatus.pass : TestStatus.fail,
+          !_safety.available
+              ? 'lists not available'
+              : '$n $what; $updated${err(id.substring(5))}',
+        );
+    out
+      ..add(
+        list(
+          'list_urlhaus',
+          'Malware list (URLhaus) loaded',
+          (c['malware_hosts'] ?? 0) + (c['malware_urls'] ?? 0),
+          'malware domains and URLs',
+        ),
+      )
+      ..add(
+        list(
+          'list_phishing',
+          'Phishing list (Phishing Army) loaded',
+          c['phishing_hosts'] ?? 0,
+          'phishing domains',
+        ),
+      );
+    final hashes = c['malware_hashes'] ?? 0;
+    final skip = _safety.skipped['malwarebazaar'];
     out.add(
-      SelfTestResult(
-        'Safety lists',
-        'lists_loaded',
-        'Phishing and malware lists loaded',
-        _safety.available && _safety.total > 0
-            ? TestStatus.pass
-            : TestStatus.fail,
-        !_safety.available
-            ? 'lists not available'
-            : '${c['phishing_hosts'] ?? 0} phishing domains, ${c['malware_urls'] ?? 0} malware URLs, '
-                  '${c['malware_hosts'] ?? 0} malware hosts, ${c['malware_hashes'] ?? 0} hashes; '
-                  'updated ${_settings.listsUpdated?.toIso8601String() ?? 'never'}'
-                  '${_safety.lastError.isEmpty ? '' : '; errors ${_safety.lastError}'}',
-      ),
+      skip != null && hashes == 0
+          ? SelfTestResult(
+              'Safety lists',
+              'list_malwarebazaar',
+              'Malware file hashes (MalwareBazaar)',
+              TestStatus.info,
+              'off: $skip (Settings → Safety)',
+            )
+          : list(
+              'list_malwarebazaar',
+              'Malware file hashes (MalwareBazaar) loaded',
+              hashes,
+              'hashes',
+            ),
     );
     final vault = widget.vault;
     if (vault != null) {

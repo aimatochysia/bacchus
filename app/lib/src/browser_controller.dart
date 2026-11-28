@@ -96,6 +96,12 @@ class BrowserController extends ChangeNotifier {
   /// Status reports from the Shields extension.
   void Function(Map<String, dynamic> status)? onShieldsStatus;
 
+  /// Dark mode status from the extension (answer to [darkStatus]).
+  void Function(Map<String, dynamic> status)? onDarkStatus;
+
+  /// A physical keyboard was connected (true) or disconnected (false).
+  void Function(bool connected)? onPhysicalKeyboard;
+
   /// Download events (onDownloadStart/Progress/Done/Failed) with their data.
   void Function(String event, Map<String, dynamic> data)? onDownload;
 
@@ -191,6 +197,9 @@ class BrowserController extends ChangeNotifier {
 
   Future<void> darkConfig(Map<String, Object?> config) =>
       _channel.invokeMethod('darkConfig', config);
+
+  /// Asks the dark mode extension what each page did ([onDarkStatus]).
+  Future<void> darkStatus() => _channel.invokeMethod('darkStatus');
   Future<void> shieldsUpdate() => _channel.invokeMethod('shieldsUpdate');
   Future<void> shieldsStatus() => _channel.invokeMethod('shieldsStatus');
 
@@ -223,6 +232,16 @@ class BrowserController extends ChangeNotifier {
     if (call.method.startsWith('onDownload')) {
       onEvent?.call(call.method, args);
       onDownload?.call(call.method, args);
+      return null;
+    }
+    if (call.method == 'onPhysicalKeyboard') {
+      onEvent?.call(call.method, args);
+      onPhysicalKeyboard?.call(args['value'] == true);
+      return null;
+    }
+    if (call.method == 'onDarkStatus') {
+      onEvent?.call(call.method, args);
+      onDarkStatus?.call(args);
       return null;
     }
     if (call.method == 'onShieldsStatus') {
@@ -286,6 +305,17 @@ class BrowserController extends ChangeNotifier {
         if (!t.url.startsWith('data:')) t.pendingQuery = null;
         t.blocked = 0;
         onPageStarted?.call(t);
+      case 'onLocation':
+        // Where the tab really is: after redirects, the https upgrade,
+        // stripped tracking tags, and in-page navigations.
+        final url = value as String;
+        if (url.isEmpty || url == t.url) return null;
+        t.url = url;
+        if (!url.startsWith('data:') &&
+            !(Uri.tryParse(url)?.host == 'www.startpage.com' &&
+                url.contains('/sp/search'))) {
+          t.query = null;
+        }
       case 'onPageStop':
         t.loading = false;
         onPageLoaded?.call(t);

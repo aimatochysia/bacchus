@@ -37,4 +37,31 @@ void main() {
     expect(checkHttpsUpgrade('https://example.com/').status, TestStatus.pass);
     expect(checkHttpsUpgrade('http://example.com/').status, TestStatus.fail);
   });
+
+  test('dark mode check', () {
+    Map<String, dynamic> st(Map<String, dynamic> page) => {
+      'connected': true,
+      'enabled': true,
+      'diag': {'broadcasts': 1},
+      'pages': [
+        {'url': 'https://other.example/', 'on': false, 'styles': 0},
+        page,
+      ],
+    };
+    expect(
+      checkDark(st({'url': darkProbeUrl, 'on': true, 'styles': 4, 'error': ''}))
+          .status,
+      TestStatus.pass,
+    );
+    final failed = checkDark(
+      st({'url': darkProbeUrl, 'on': true, 'styles': 0, 'error': 'enable: x'}),
+    );
+    expect(failed.status, TestStatus.fail);
+    expect(failed.detail, contains('enable: x'));
+    expect(
+      checkDark({'connected': true, 'pages': []}).detail,
+      contains('never reported'),
+    );
+    expect(checkDark({'connected': false}).status, TestStatus.fail);
+  });
 }

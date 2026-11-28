@@ -33,17 +33,51 @@ void main() {
     final safety = Safety.openWith(core, dir.path);
     final bad = 'f' * 64;
     final fetched = <String>[];
-    final n = await safety.update((url) async {
+    final seen = <String, Map<String, String>?>{};
+    Future<({int status, String body})> fetch(
+      String url, {
+      Map<String, String>? headers,
+    }) async {
       fetched.add(url);
+      seen[url] = headers;
       if (url.contains('phishing')) {
         return (status: 200, body: 'evil.example\n');
       }
       if (url.contains('bazaar')) return (status: 200, body: '# x\n$bad\n');
-      return (status: 503, body: '');
+      // First URLhaus mirror down, the second one answers.
+      if (url.contains('gitlab.io')) return (status: 503, body: '');
+      if (url.contains('github.io')) {
+        return (status: 200, body: '# URLhaus\nmal.example\n');
+      }
+      return (status: 404, body: '');
+    }
+
+    // Without a key MalwareBazaar is skipped, not an error.
+    expect(await safety.update(fetch), 2);
+    expect(fetched.where((u) => u.contains('bazaar')), isEmpty);
+    expect(safety.skipped['malwarebazaar'], contains('key'));
+    expect(safety.lastError, isEmpty);
+    expect(safety.checkUrl('https://cdn.mal.example/x')?.threat, 'malware');
+
+    fetched.clear();
+    final n = await safety.update(fetch, abuseKey: 'k');
+    expect(n, 3);
+    expect(fetched.length, 4);
+    expect(seen.entries.firstWhere((e) => e.key.contains('bazaar')).value, {
+      'Auth-Key': 'k',
     });
-    expect(n, 2);
-    expect(fetched.length, 3);
-    expect(safety.lastError['urlhaus'], 'HTTP 503');
+    expect(safety.skipped, isEmpty);
+
+    // Every mirror down: the error names each one.
+    expect(
+      await safety.update(
+        (url, {headers}) async => (status: 410, body: ''),
+        abuseKey: 'k',
+      ),
+      0,
+    );
+    expect(safety.lastError['urlhaus'], contains('gitlab.io: HTTP 410'));
+    expect(safety.lastError['malwarebazaar'], 'HTTP 410');
     expect(safety.checkUrl('https://login.evil.example/')?.threat, 'phishing');
     safety.allowHost('login.evil.example');
     expect(safety.checkUrl('https://login.evil.example/'), isNull);

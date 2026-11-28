@@ -33,11 +33,36 @@ function settingsFor(url) {
   };
 }
 
-async function broadcast() {
-  const tabs = await browser.tabs.query({});
-  for (const t of tabs) {
-    browser.tabs.sendMessage(t.id, { type: "apply" }).catch(() => {});
+// What the pages said (see content.js), for the self-test.
+const pages = new Map();
+const diag = { broadcasts: 0, tabs: 0, sendErrors: 0, lastError: "" };
+
+async function broadcast(type = "apply") {
+  let tabs = [];
+  try {
+    tabs = await browser.tabs.query({});
+  } catch (e) {
+    diag.lastError = "tabs.query: " + e.message;
+    return;
   }
+  diag.broadcasts++;
+  diag.tabs = tabs.length;
+  for (const t of tabs) {
+    browser.tabs.sendMessage(t.id, { type }).catch((e) => {
+      diag.sendErrors++;
+      diag.lastError = "tabs.sendMessage: " + e.message;
+    });
+  }
+}
+
+function status() {
+  return {
+    type: "status",
+    enabled: !!config.enabled,
+    sites: Object.keys(config.sites).length,
+    diag,
+    pages: Array.from(pages.values()),
+  };
 }
 
 function connect() {
@@ -52,6 +77,10 @@ function connect() {
       config = Object.assign(config, m);
       config.sites = m.sites || {};
       broadcast();
+    } else if (m && m.type === "status?") {
+      // Ask every page for a fresh report, then answer.
+      broadcast("report");
+      setTimeout(() => port && port.postMessage(status()), 500);
     }
   });
   port.onDisconnect.addListener(() => {
@@ -66,6 +95,12 @@ browser.runtime.onMessage.addListener((m, sender) => {
   if (m && m.type === "get") {
     const url = m.top || (sender.tab && sender.tab.url) || m.url;
     return Promise.resolve(settingsFor(url));
+  }
+  if (m && m.type === "status") {
+    const key = sender.tab ? sender.tab.id : m.url;
+    pages.set(key, Object.assign({ tab: sender.tab ? sender.tab.id : -1, at: Date.now() }, m));
+    if (pages.size > 20) pages.delete(pages.keys().next().value);
+    return Promise.resolve(null);
   }
   return Promise.resolve(null);
 });

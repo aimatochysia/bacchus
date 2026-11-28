@@ -54,6 +54,11 @@ class MainActivity : FlutterFragmentActivity() {
                         result.success(null)
                     }
                     "rfpExemptions" -> result.success(BacchusRuntime.rfpExemptions(applicationContext))
+                    // Only honoured by dev builds (Dart side): the emulator
+                    // smoke test starts the app with --ez bacchus_selftest true.
+                    "launchOptions" -> result.success(
+                        mapOf("selftest" to (intent?.getBooleanExtra("bacchus_selftest", false) == true)),
+                    )
                     "restart" -> {
                         result.success(null)
                         val intent = packageManager.getLaunchIntentForPackage(packageName)

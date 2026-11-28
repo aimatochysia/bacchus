@@ -14,7 +14,10 @@ import org.mozilla.geckoview.WebExtension
  * inside). Flutter sends the config; it is kept here and re-sent whenever
  * the extension's background page connects.
  */
-class DarkMode(private val runtime: GeckoRuntime) {
+class DarkMode(
+    private val runtime: GeckoRuntime,
+    private val onStatus: (Map<String, Any?>) -> Unit,
+) {
     private var port: WebExtension.Port? = null
 
     /** True while the extension's background page is connected to the app. */
@@ -42,12 +45,26 @@ class DarkMode(private val runtime: GeckoRuntime) {
         port?.postMessage(config)
     }
 
+    /** Asks the extension what each page did; answered through [onStatus]. */
+    fun requestStatus() {
+        port?.postMessage(JSONObject().put("type", "status?"))
+            ?: onStatus(mapOf("connected" to false, "error" to (error ?: "extension not connected")))
+    }
+
     private val delegate = object : WebExtension.MessageDelegate {
         override fun onConnect(p: WebExtension.Port) {
             port = p
             p.setDelegate(object : WebExtension.PortDelegate {
                 override fun onPortMessage(message: Any, port: WebExtension.Port) {
-                    if ((message as? JSONObject)?.optString("type") == "ready") port.postMessage(config)
+                    val m = message as? JSONObject ?: return
+                    when (m.optString("type")) {
+                        "ready" -> port.postMessage(config)
+                        "status" -> {
+                            @Suppress("UNCHECKED_CAST")
+                            val status = Shields.toKotlin(m) as Map<String, Any?>
+                            onStatus(status + ("connected" to true))
+                        }
+                    }
                 }
 
                 override fun onDisconnect(port: WebExtension.Port) {
