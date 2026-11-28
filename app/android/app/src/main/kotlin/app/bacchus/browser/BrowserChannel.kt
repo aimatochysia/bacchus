@@ -130,9 +130,9 @@ class BrowserChannel(
     private val appContext = runtimeContext
     private val downloads = Downloads(runtimeContext) { m, a -> channel.invokeMethod(m, a) }
     private val executor by lazy { GeckoWebExecutor(runtime) }
-    private val dark = DarkMode(runtime) { status -> channel.invokeMethod("onDarkStatus", status) }
+    private val dark = DarkMode.get(runtime).also { it.onStatus = { status -> channel.invokeMethod("onDarkStatus", status) } }
     private val ubo = Ubo(runtime)
-    private val shields = Shields(runtime) { status -> channel.invokeMethod("onShieldsStatus", status) }
+    private val shields = Shields.get(runtime).also { it.onStatus = { status -> channel.invokeMethod("onShieldsStatus", status) } }
 
     init {
         channel.setMethodCallHandler(this)
@@ -474,7 +474,7 @@ class BrowserChannel(
         downloads.discardAll()
         channel.setMethodCallHandler(null)
         view?.releaseSession()
-        tabs.values.forEach { it.session.close() }
+        tabs.values.forEach { shields.detach(it.session); it.session.close() }
         tabs.clear()
     }
 
