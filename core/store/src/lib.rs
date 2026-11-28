@@ -827,8 +827,10 @@ mod tests {
         back.desktop = None;
         s.set_site("https://youtube.com", back).unwrap();
         assert!(s.sites().is_empty());
-        let mut z = SiteSettings::default();
-        z.zoom = Some(80);
+        let z = SiteSettings {
+            zoom: Some(80),
+            ..Default::default()
+        };
         s.set_site("https://a.example", z).unwrap();
         s.clear_sites().unwrap();
         assert!(s.sites().is_empty(), "burn clears zoom levels");
