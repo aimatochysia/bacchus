@@ -1,0 +1,7 @@
+core/target/
+app/android/app/src/main/jniLibs/
+*.p12
+*.jks
+*.keystore
+minisign.key
+*.b64

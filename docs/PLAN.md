@@ -438,6 +438,48 @@ in RAM) and add little for typical downloads, so the plan is layered local check
 Android also scans installed APKs with Play Protect if the phone has Google Play
 services; Bacchus neither depends on nor disables that.
 
+### 3.9 Built-in keyboard (Rust)
+
+**Why.** The real risk when typing is the *system keyboard app* (Gboard, SwiftKey,
+manufacturer keyboards): it is a separate app that sees every keystroke, including
+passwords, and may learn from or upload them. Flutter itself is not a risk here. It is a
+UI toolkit compiled into Bacchus, runs inside our own process, and sends nothing
+anywhere at runtime (Flutter's analytics belong to the developer CLI, not the app, and
+are disabled in CI anyway). So the goal is: **no third-party keyboard ever sees what you
+type in Bacchus.**
+
+**Design.**
+
+- **Bacchus Keyboard** is on by default whenever no physical keyboard is connected. When
+  a USB or Bluetooth keyboard is attached (`Configuration.keyboard` /
+  `hardKeyboardHidden`, plus `InputManager.InputDeviceListener` for hot-plug), the
+  on-screen keyboard is hidden and physical keys go straight to the page.
+- **Rust owns the logic** (`core/keyboard`): layouts (QWERTY, symbols, numbers, PIN pad),
+  shift/caps state, long-press accents, and **secure input buffers**.
+- **Flutter only draws keys.** It renders whatever layout Rust hands it and reports
+  "key N pressed". It never holds what you typed into a password field.
+- **Secret fields** (master password, PIN, vault entry editing, web `<input type=password>`):
+  characters go into a zeroize-on-drop buffer in Rust. Flutter only learns the length
+  (to draw dots). The vault reads the buffer directly, Rust to Rust.
+- **Normal web fields**: Rust turns key presses into text and the Kotlin host sends it
+  to GeckoView through `GeckoSession.textInput` (key events), so the system IME is
+  never shown. A `GeckoView` subclass suppresses the system soft keyboard and listens to
+  `SessionTextInput.Delegate` show/hide calls to show ours instead.
+- **Flutter text fields** (URL bar, settings, search) use Flutter's
+  `TextInputControl` API, which exists for exactly this: a custom in-app keyboard
+  replacing the system one.
+- **No dictionary, prediction, learning, clipboard history or network.** Paste works
+  from the system clipboard on a long-press; Bacchus clears clipboard copies from the
+  vault after 30 s.
+- **Escape hatch:** Settings → "Use system keyboard" for people who need swipe typing,
+  voice or another language. When used, every field sets
+  `IME_FLAG_NO_PERSONALIZED_LEARNING` (the "incognito keyboard" flag that Gboard and
+  SwiftKey respect) and password fields still go through the Rust keyboard.
+- v1 layouts: English QWERTY + symbols + number/PIN pads. More layouts later.
+
+Spike in M0: confirm key events injected via `SessionTextInput` behave correctly in
+`contenteditable` editors and on sites that listen to `input`/`keydown`.
+
 ---
 
 ## 4. Privacy guarantees (how "no data collection" is enforced)
@@ -467,6 +509,7 @@ bacchus/
     vault/                   crypto + storage
     shields/                 adblock-rust wrapper (+ wasm target for Option A)
     sitesettings/
+    keyboard/                built-in keyboard logic + secure input buffers
   extensions/
     bacchus-shields/         built-in WebExtension (network + cosmetic blocking)
     bacchus-dark/            built-in WebExtension (Dark Reader engine)
@@ -474,8 +517,28 @@ bacchus/
     PLAN.md                  this file
     PRIVACY.md               every network request the app makes
     THIRD_PARTY_LICENSES.md
-  .github/workflows/         CI: Rust tests, Flutter tests, APK build, tracker check
+  .github/workflows/         CI: Rust tests, Flutter tests, APK build, signed releases
 ```
+
+### 5.1 Builds, versions and signing
+
+All builds run on **GitHub Actions** (the repo is public, so CI minutes are free).
+
+- **Every push / PR** (`ci.yml`): Rust tests (`cargo test`), `flutter analyze` and
+  `flutter test`, Rust cross-compiled for Android (`cargo ndk`), debug APK uploaded as
+  a workflow artifact.
+- **Versions** come from git tags `vMAJOR.MINOR.PATCH`. The Android `versionName` is the
+  tag, and `versionCode = MAJOR*10000 + MINOR*100 + PATCH` (always increasing). Untagged
+  builds are `0.0.0-dev.<run>`.
+- **Releases** (`release.yml`): run it from the Actions tab and choose `patch`, `minor`
+  or `major`. It reads the latest tag, bumps it, tags the commit, builds the release APK,
+  signs it, and publishes a GitHub Release with:
+  - `bacchus-<version>.apk`, signed with the Android release key (apksigner, v2+v3).
+  - `SHA256SUMS` and `SHA256SUMS.minisig`, signed with minisign, so anyone can verify the
+    download against `docs/minisign.pub`.
+- **Keys** are created once on your computer (openssl for the Android key, minisign for
+  the release signature) and stored as GitHub Actions secrets. They never enter the repo.
+  See `docs/RELEASING.md`.
 
 ---
 
@@ -507,6 +570,7 @@ Mozilla GeckoView" in About is fine.
 - adblock-rust as WASM in an extension vs native via messaging; measure page-load
   overhead on a mid-range phone (Q3).
 - Popup blocker: can `onNewSession` stay pending while the chip is shown (Q6)?
+- Keyboard: inject text into GeckoView from an in-app keyboard (section 3.9).
 - Output: a short decision note appended to this plan.
 
 **M1 — Minimal private browser**

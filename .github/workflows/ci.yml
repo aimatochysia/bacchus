@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: "3.50.1"
+
+jobs:
+  rust:
+    name: Rust core
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --all
+
+  android:
+    name: Flutter + Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Build Rust core for Android
+        working-directory: core
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+        run: cargo ndk -t arm64-v8a -o ../app/android/app/src/main/jniLibs build --release -p bacchus-core
+      - name: Flutter analyze and test
+        working-directory: app
+        run: |
+          flutter --disable-analytics
+          flutter pub get
+          flutter analyze
+          flutter test
+      - name: Build APK (arm64, debug-signed)
+        working-directory: app
+        env:
+          BACCHUS_ABI: arm64-v8a
+        run: |
+          flutter build apk --release --target-platform android-arm64 \
+            --build-name "0.0.0-dev.${{ github.run_number }}" \
+            --build-number "${{ github.run_number }}"
+          mv build/app/outputs/flutter-apk/app-release.apk "bacchus-dev-${{ github.run_number }}-arm64-v8a.apk"
+      - name: Show resolved GeckoView version
+        working-directory: app/android
+        continue-on-error: true
+        run: ./gradlew -q :app:dependencies --configuration releaseRuntimeClasspath | grep -m1 geckoview
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bacchus-dev-${{ github.run_number }}
+          path: app/bacchus-dev-*.apk
+          retention-days: 14
