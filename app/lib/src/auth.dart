@@ -33,7 +33,8 @@ class Auth {
       await _ch.invokeMethod<bool>('wrapVaultKey', {'kek': kekHex}) ?? false;
 
   /// The KEK after a fingerprint match, or null if cancelled.
-  static Future<String?> unwrapVaultKey() => _ch.invokeMethod<String>('unwrapVaultKey');
+  static Future<String?> unwrapVaultKey() =>
+      _ch.invokeMethod<String>('unwrapVaultKey');
 
   static Future<void> forgetVaultKey() => _ch.invokeMethod('forgetVaultKey');
 

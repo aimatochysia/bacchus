@@ -16,7 +16,11 @@ class Verdict {
 
   static Verdict? fromJson(Object? j) {
     if (j is! Map) return null;
-    return Verdict(j['threat'] as String, j['list'] as String, j['matched'] as String);
+    return Verdict(
+      j['threat'] as String,
+      j['list'] as String,
+      j['matched'] as String,
+    );
   }
 
   String get listName => switch (list) {
@@ -37,7 +41,11 @@ class SafetyList {
 }
 
 const safetyLists = [
-  SafetyList('urlhaus', 'URLhaus malware URLs', 'https://urlhaus.abuse.ch/downloads/text_online/'),
+  SafetyList(
+    'urlhaus',
+    'URLhaus malware URLs',
+    'https://urlhaus.abuse.ch/downloads/text_online/',
+  ),
   SafetyList(
     'phishing',
     'Phishing Army domains',
@@ -68,7 +76,8 @@ class Safety extends ChangeNotifier {
 
   static Future<Safety> openOnDevice() async {
     try {
-      final dir = await const MethodChannel('bacchus/keys').invokeMethod<String>('filesDir');
+      final dir = await const MethodChannel('bacchus/keys')
+          .invokeMethod<String>('filesDir');
       final core = NativeCore.load();
       final s = Safety(core);
       s._setCounts(core.call('lists.load', {'dir': '$dir/lists'}));
@@ -116,7 +125,9 @@ class Safety extends ChangeNotifier {
   /// `double_extension`, `type_mismatch`, `archive`).
   List<String> assessFile(String name, String mime) {
     try {
-      return ((_core?.call('files.assess', {'name': name, 'mime': mime}) as List?) ?? const [])
+      return ((_core?.call('files.assess', {'name': name, 'mime': mime})
+                  as List?) ??
+              const [])
           .cast<String>();
     } on Object {
       return const [];
@@ -138,7 +149,9 @@ class Safety extends ChangeNotifier {
           final r = await fetch(l.url);
           if (r.status != 200) throw 'HTTP ${r.status}';
           if (r.body.trim().isEmpty) throw 'empty list';
-          _setCounts(core.call('lists.update', {'name': l.name, 'text': r.body}));
+          _setCounts(
+            core.call('lists.update', {'name': l.name, 'text': r.body}),
+          );
           lastError.remove(l.name);
           ok++;
         } on Object catch (e) {
@@ -156,7 +169,8 @@ class Safety extends ChangeNotifier {
 /// Readable text for a file warning from [Safety.assessFile].
 String fileWarningText(String w) => switch (w) {
   'executable' => 'This is an app or program. It can run code on your device.',
-  'double_extension' => 'The name hides its real type (like "invoice.pdf.exe").',
+  'double_extension' =>
+    'The name hides its real type (like "invoice.pdf.exe").',
   'type_mismatch' => "The server's file type doesn't match the name.",
   'archive' => "An archive: the files inside weren't checked.",
   _ => w,

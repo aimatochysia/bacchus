@@ -96,3 +96,38 @@ sha256sum -c SHA256SUMS --ignore-missing
 
 On Android, apps like AppVerifier can check the APK's certificate against the
 fingerprint from step 1.
+
+## 6. Before each release
+
+1. CI is green on `main`, including the license check (`tool/third_party.py --check`;
+   run `tool/third_party.py --write` after changing Rust dependencies).
+2. Install the latest `bacchus-dev` APK, run **Settings → About → Run privacy self-test**
+   and export the debug log if anything fails.
+3. Add release notes for the new versionCode as
+   `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt` (`default.txt` is used
+   when there is none).
+
+## 7. Keeping GeckoView current
+
+GeckoView releases carry Firefox's security fixes. The **GeckoView update check**
+workflow runs every Monday and opens an issue when Mozilla's maven has a newer
+release than `app/android/app/build.gradle.kts`. Update the version, let CI build it,
+run the self-test on the dev APK, then release. Aim to ship within a week of a
+GeckoView security release.
+
+## 8. App stores and reproducibility
+
+`fastlane/metadata/android/` holds the store listing (title, descriptions, icon,
+changelogs) in the layout F-Droid and IzzyOnDroid read.
+
+- **IzzyOnDroid** accepts the signed APKs from GitHub Releases as they are.
+- **F-Droid's main repository** builds every app from source and does not accept the
+  prebuilt GeckoView from Mozilla's maven. Getting in would need GeckoView built from
+  source in F-Droid's build (as Fennec F-Droid does), which is a large separate project.
+
+Reproducibility: the APK is built from pinned versions (Flutter, GeckoView, Cargo.lock,
+wasm-bindgen), but the bundled filter-list snapshot is downloaded at build time, so two
+builds on different days differ in `assets/extensions/shields/lists/`. To compare a
+build with a release, rebuild the same tag and compare everything except that folder
+and the signature, for example with `diffoscope` or
+`apksigcopier compare --unsigned`.

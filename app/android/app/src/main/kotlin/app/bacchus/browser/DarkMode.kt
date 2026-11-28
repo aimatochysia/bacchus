@@ -16,6 +16,9 @@ import org.mozilla.geckoview.WebExtension
  */
 class DarkMode(private val runtime: GeckoRuntime) {
     private var port: WebExtension.Port? = null
+
+    /** True while the extension's background page is connected to the app. */
+    val connected: Boolean get() = port != null
     private var config: JSONObject = JSONObject().put("type", "config").put("enabled", false)
     var error: String? = null
         private set

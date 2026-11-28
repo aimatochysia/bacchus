@@ -46,6 +46,10 @@ class AppSettings extends ChangeNotifier {
     _ => def,
   };
 
+  /// First-run screens were shown (or skipped).
+  bool get onboarded => _bool('onboarded', false);
+  set onboarded(bool v) => _set('onboarded', '$v');
+
   SearchEngine get searchEngine => SearchEngine.byName(_get('search_engine'));
   set searchEngine(SearchEngine e) => _set('search_engine', e.name);
 
@@ -76,12 +80,15 @@ class AppSettings extends ChangeNotifier {
     return v == null ? null : DateTime.fromMillisecondsSinceEpoch(v * 1000);
   }
 
-  set listsUpdated(DateTime? t) =>
-      _set('lists_updated', t == null ? null : '${t.millisecondsSinceEpoch ~/ 1000}');
+  set listsUpdated(DateTime? t) => _set(
+    'lists_updated',
+    t == null ? null : '${t.millisecondsSinceEpoch ~/ 1000}',
+  );
 
   bool get listsDue {
     final t = listsUpdated;
-    return updateLists && (t == null || DateTime.now().difference(t) > const Duration(hours: 24));
+    return updateLists &&
+        (t == null || DateTime.now().difference(t) > const Duration(hours: 24));
   }
 
   /// Optional VirusTotal lookup of a download's hash (never the file). Off by
@@ -90,7 +97,8 @@ class AppSettings extends ChangeNotifier {
   bool get virusTotalSwitch => _bool('virustotal', false);
   set virusTotalSwitch(bool v) => _set('virustotal', '$v');
   String get virusTotalKey => _get('virustotal_key') ?? '';
-  set virusTotalKey(String v) => _set('virustotal_key', v.trim().isEmpty ? null : v.trim());
+  set virusTotalKey(String v) =>
+      _set('virustotal_key', v.trim().isEmpty ? null : v.trim());
 
   /// Dark mode for web pages (Dark Reader), with its theme.
   bool get darkPages => _bool('dark_pages', false);
@@ -115,7 +123,8 @@ class AppSettings extends ChangeNotifier {
   set appLockFingerprint(bool v) => _set('app_lock_fingerprint', '$v');
 
   /// Lock again after being in the background this long.
-  Duration get appLockAfter => Duration(seconds: int.tryParse(_get('app_lock_after') ?? '') ?? 60);
+  Duration get appLockAfter =>
+      Duration(seconds: int.tryParse(_get('app_lock_after') ?? '') ?? 60);
   set appLockAfter(Duration d) => _set('app_lock_after', '${d.inSeconds}');
   static const appLockChoices = [0, 60, 300, 900, 3600];
 
@@ -139,5 +148,6 @@ class AppSettings extends ChangeNotifier {
   String get homeUrl => searchEngine.home;
 
   /// URL to load for a search typed in the address bar.
-  String searchFor(String query) => searchUrl(searchEngine, query, startpagePost: startpagePost);
+  String searchFor(String query) =>
+      searchUrl(searchEngine, query, startpagePost: startpagePost);
 }

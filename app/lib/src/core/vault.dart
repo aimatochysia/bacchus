@@ -7,7 +7,14 @@ import 'package:flutter/foundation.dart';
 import 'native.dart';
 
 class LoginItem {
-  LoginItem(this.id, this.origin, this.username, this.notes, this.updated, [this.password]);
+  LoginItem(
+    this.id,
+    this.origin,
+    this.username,
+    this.notes,
+    this.updated, [
+    this.password,
+  ]);
   final int id;
   final String origin;
   final String username;
@@ -22,7 +29,9 @@ class LoginItem {
     j['origin'] as String,
     j['username'] as String? ?? '',
     j['notes'] as String? ?? '',
-    DateTime.fromMillisecondsSinceEpoch(((j['updated'] as num?)?.toInt() ?? 0) * 1000),
+    DateTime.fromMillisecondsSinceEpoch(
+      ((j['updated'] as num?)?.toInt() ?? 0) * 1000,
+    ),
     j['password'] as String?,
   );
 
@@ -45,7 +54,9 @@ class VaultService extends ChangeNotifier {
   Duration autoLock = const Duration(minutes: 5);
 
   void refresh() {
-    final s = Map<String, dynamic>.from(_core.call('vault.status', {'path': path}) as Map);
+    final s = Map<String, dynamic>.from(
+      _core.call('vault.status', {'path': path}) as Map,
+    );
     exists = s['exists'] == true;
     unlocked = s['unlocked'] == true;
     count = (s['count'] as num).toInt();
@@ -57,7 +68,11 @@ class VaultService extends ChangeNotifier {
   /// Locks if idle for longer than [autoLock]. Call on app resume.
   void lockIfIdle() {
     final last = _lastUse;
-    if (unlocked && last != null && DateTime.now().difference(last) > autoLock) lock();
+    if (unlocked &&
+        last != null &&
+        DateTime.now().difference(last) > autoLock) {
+      lock();
+    }
   }
 
   Future<void> create(String password) async {
@@ -153,7 +168,8 @@ class VaultService extends ChangeNotifier {
       _core.callAsync('vault.change_password', {'old': old, 'new': now});
 
   Future<String> exportEncrypted(String password) async =>
-      await _core.callAsync('vault.export_encrypted', {'password': password}) as String;
+      await _core.callAsync('vault.export_encrypted', {'password': password})
+          as String;
 
   Future<int> importEncrypted(String hexData, String password) async {
     final n = await _core.callAsync('vault.import_encrypted', {
@@ -178,5 +194,6 @@ class VaultService extends ChangeNotifier {
   }
 
   String generate({int length = 20, bool symbols = true}) =>
-      _core.call('password.generate', {'length': length, 'symbols': symbols}) as String;
+      _core.call('password.generate', {'length': length, 'symbols': symbols})
+          as String;
 }

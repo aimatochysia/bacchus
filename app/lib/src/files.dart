@@ -8,8 +8,16 @@ const _files = MethodChannel('bacchus/files');
 
 /// Saves text through the system file picker (Android). Returns false if the
 /// user cancelled.
-Future<bool> saveTextFile(String name, String text, {String mime = 'text/plain'}) async =>
-    await _files.invokeMethod<bool>('saveText', {'name': name, 'text': text, 'mime': mime}) ??
+Future<bool> saveTextFile(
+  String name,
+  String text, {
+  String mime = 'text/plain',
+}) async =>
+    await _files.invokeMethod<bool>('saveText', {
+      'name': name,
+      'text': text,
+      'mime': mime,
+    }) ??
     false;
 
 /// Lets the user pick a file and returns its text, or null if cancelled.

@@ -10,7 +10,12 @@ import 'self_test.dart';
 
 /// Results of a self-test run, grouped, with report export and outside checks.
 class SelfTestSheet extends StatelessWidget {
-  const SelfTestSheet({super.key, required this.run, required this.onOpen, required this.onRerun});
+  const SelfTestSheet({
+    super.key,
+    required this.run,
+    required this.onOpen,
+    required this.onRerun,
+  });
 
   final SelfTestRun run;
   final ValueChanged<String> onOpen;
@@ -19,21 +24,30 @@ class SelfTestSheet extends StatelessWidget {
   Future<void> _copy(BuildContext context) async {
     await Clipboard.setData(ClipboardData(text: run.report()));
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Report copied')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Report copied')));
     }
   }
 
   Future<void> _save(BuildContext context) async {
-    final stamp = DateTime.now().toUtc().toIso8601String().replaceAll(RegExp(r'[:.]'), '-');
+    final stamp = DateTime.now().toUtc().toIso8601String().replaceAll(
+      RegExp(r'[:.]'),
+      '-',
+    );
     try {
-      final ok = await saveTextFile('bacchus-selftest-$stamp.txt', run.report());
+      final ok = await saveTextFile(
+        'bacchus-selftest-$stamp.txt',
+        run.report(),
+      );
       if (context.mounted && ok) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Report saved')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Report saved')));
       }
     } on PlatformException catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Could not save: ${e.message}')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not save: ${e.message}')));
       }
     }
   }

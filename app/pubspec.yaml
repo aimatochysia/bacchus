@@ -24,3 +24,5 @@ flutter:
     - assets/icon/bacchus.png
     - assets/extensions/shields/
     - assets/extensions/shields/lists/
+    - assets/extensions/dark/
+    - assets/licenses/

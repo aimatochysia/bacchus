@@ -12,10 +12,13 @@ import 'core/vault.dart';
 import 'files.dart';
 
 void _snack(BuildContext context, String text) {
-  if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  if (context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
 }
 
-String _err(Object e) => e.toString().replaceFirst(RegExp(r'^CoreError\([^)]*\): '), '');
+String _err(Object e) =>
+    e.toString().replaceFirst(RegExp(r'^CoreError\([^)]*\): '), '');
 
 Timer? _clipTimer;
 
@@ -25,9 +28,13 @@ Future<void> copySecret(BuildContext context, String text, String what) async {
   _clipTimer?.cancel();
   _clipTimer = Timer(const Duration(seconds: 30), () async {
     final now = await Clipboard.getData(Clipboard.kTextPlain);
-    if (now?.text == text) await Clipboard.setData(const ClipboardData(text: ''));
+    if (now?.text == text) {
+      await Clipboard.setData(const ClipboardData(text: ''));
+    }
   });
-  if (context.mounted) _snack(context, '$what copied. The clipboard is cleared in 30 seconds.');
+  if (context.mounted) {
+    _snack(context, '$what copied. The clipboard is cleared in 30 seconds.');
+  }
 }
 
 /// A password field that never asks the keyboard to learn or suggest.
@@ -86,7 +93,11 @@ Future<String?> askPassword(
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (hint != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(hint)),
+          if (hint != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(hint),
+            ),
           SecretField(
             controller: ctl,
             label: label,
@@ -96,8 +107,14 @@ Future<String?> askPassword(
         ],
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(c, ctl.text), child: const Text('OK')),
+        TextButton(
+          onPressed: () => Navigator.pop(c),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(c, ctl.text),
+          child: const Text('OK'),
+        ),
       ],
     ),
   );
@@ -117,13 +134,19 @@ Future<bool> unlockVault(BuildContext context, VaultService vault) async {
         return true;
       }
     } on PlatformException catch (e) {
-      if (context.mounted) _snack(context, e.message ?? 'Fingerprint unlock failed');
+      if (context.mounted) {
+        _snack(context, e.message ?? 'Fingerprint unlock failed');
+      }
     } on Object {
       // Fall back to the password.
     }
   }
   if (!context.mounted) return false;
-  final pw = await askPassword(context, 'Unlock the vault', label: 'Master password');
+  final pw = await askPassword(
+    context,
+    'Unlock the vault',
+    label: 'Master password',
+  );
   if (pw == null || pw.isEmpty) return false;
   try {
     await vault.unlock(pw);
@@ -183,14 +206,24 @@ class _VaultScreenState extends State<VaultScreen> {
               'recovered: if you forget it, the vault is lost. Use a long passphrase.',
             ),
             const SizedBox(height: 12),
-            SecretField(controller: a, label: 'Master password', autofocus: true),
+            SecretField(
+              controller: a,
+              label: 'Master password',
+              autofocus: true,
+            ),
             const SizedBox(height: 8),
             SecretField(controller: b, label: 'Repeat it'),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Create')),
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Create'),
+          ),
         ],
       ),
     );
@@ -240,7 +273,11 @@ class _VaultScreenState extends State<VaultScreen> {
         await Auth.forgetVaultKey();
         if (mounted) _snack(context, 'Fingerprint unlock is off.');
       case 'password':
-        final old = await askPassword(context, 'Change master password', label: 'Current password');
+        final old = await askPassword(
+          context,
+          'Change master password',
+          label: 'Current password',
+        );
         if (old == null || !mounted) return;
         final now = await askPassword(
           context,
@@ -285,7 +322,10 @@ class _VaultScreenState extends State<VaultScreen> {
               label: 'Export password',
             );
             if (pw == null) return;
-            final n = await v.importEncrypted(text.replaceAll(RegExp(r'\s'), ''), pw);
+            final n = await v.importEncrypted(
+              text.replaceAll(RegExp(r'\s'), ''),
+              pw,
+            );
             if (mounted) _snack(context, 'Imported $n logins.');
           } else {
             final n = v.importCsv(text);
@@ -309,18 +349,32 @@ class _VaultScreenState extends State<VaultScreen> {
               'move to another password manager, then delete it.',
             ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-              FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Export')),
+              TextButton(
+                onPressed: () => Navigator.pop(c, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(c, true),
+                child: const Text('Export'),
+              ),
             ],
           ),
         );
         if (ok != true || !mounted) return;
         // Ask for the master password again before handing out plain text.
-        final pw = await askPassword(context, 'Confirm', label: 'Master password');
+        final pw = await askPassword(
+          context,
+          'Confirm',
+          label: 'Master password',
+        );
         if (pw == null || !mounted) return;
         try {
           await v.unlock(pw);
-          await saveTextFile('bacchus-passwords.csv', v.exportCsv(), mime: 'text/csv');
+          await saveTextFile(
+            'bacchus-passwords.csv',
+            v.exportCsv(),
+            mime: 'text/csv',
+          );
         } on Object catch (e) {
           if (mounted) _snack(context, _err(e));
         }
@@ -345,12 +399,30 @@ class _VaultScreenState extends State<VaultScreen> {
                   onSelected: _menu,
                   itemBuilder: (_) => const [
                     PopupMenuItem(value: 'lock', child: Text('Lock now')),
-                    PopupMenuItem(value: 'fingerprint', child: Text('Use fingerprint to unlock')),
-                    PopupMenuItem(value: 'nofingerprint', child: Text('Stop using fingerprint')),
-                    PopupMenuItem(value: 'password', child: Text('Change master password')),
-                    PopupMenuItem(value: 'export', child: Text('Export (encrypted)')),
-                    PopupMenuItem(value: 'import', child: Text('Import (encrypted or CSV)')),
-                    PopupMenuItem(value: 'csv', child: Text('Export as CSV (unencrypted)')),
+                    PopupMenuItem(
+                      value: 'fingerprint',
+                      child: Text('Use fingerprint to unlock'),
+                    ),
+                    PopupMenuItem(
+                      value: 'nofingerprint',
+                      child: Text('Stop using fingerprint'),
+                    ),
+                    PopupMenuItem(
+                      value: 'password',
+                      child: Text('Change master password'),
+                    ),
+                    PopupMenuItem(
+                      value: 'export',
+                      child: Text('Export (encrypted)'),
+                    ),
+                    PopupMenuItem(
+                      value: 'import',
+                      child: Text('Import (encrypted or CSV)'),
+                    ),
+                    PopupMenuItem(
+                      value: 'csv',
+                      child: Text('Export as CSV (unencrypted)'),
+                    ),
                   ],
                 ),
             ],
@@ -370,13 +442,19 @@ class _VaultScreenState extends State<VaultScreen> {
                   text:
                       'Keep your passwords encrypted on this device, filled into sites for you. '
                       'Nothing is synced or sent anywhere.',
-                  action: FilledButton(onPressed: _create, child: const Text('Create vault')),
+                  action: FilledButton(
+                    onPressed: _create,
+                    child: const Text('Create vault'),
+                  ),
                 )
               : !v.unlocked
               ? _Empty(
                   icon: Icons.lock_outline,
                   text: 'The vault is locked.',
-                  action: FilledButton(onPressed: _unlock, child: const Text('Unlock')),
+                  action: FilledButton(
+                    onPressed: _unlock,
+                    child: const Text('Unlock'),
+                  ),
                 )
               : Column(
                   children: [
@@ -408,16 +486,27 @@ class _VaultScreenState extends State<VaultScreen> {
                                 final l = items[i];
                                 return ListTile(
                                   leading: CircleAvatar(
-                                    child: Text(l.host.isEmpty ? '?' : l.host[0].toUpperCase()),
+                                    child: Text(
+                                      l.host.isEmpty
+                                          ? '?'
+                                          : l.host[0].toUpperCase(),
+                                    ),
                                   ),
                                   title: Text(l.host),
-                                  subtitle: Text(l.username.isEmpty ? '(no username)' : l.username),
+                                  subtitle: Text(
+                                    l.username.isEmpty
+                                        ? '(no username)'
+                                        : l.username,
+                                  ),
                                   onTap: () => _edit(l),
                                   trailing: IconButton(
                                     tooltip: 'Copy password',
                                     icon: const Icon(Icons.copy),
-                                    onPressed: () =>
-                                        copySecret(context, v.get(l.id).password ?? '', 'Password'),
+                                    onPressed: () => copySecret(
+                                      context,
+                                      v.get(l.id).password ?? '',
+                                      'Password',
+                                    ),
                                   ),
                                 );
                               },
@@ -464,7 +553,9 @@ class LoginEditScreen extends StatefulWidget {
 }
 
 class _LoginEditScreenState extends State<LoginEditScreen> {
-  late final _origin = TextEditingController(text: widget.item?.origin ?? 'https://');
+  late final _origin = TextEditingController(
+    text: widget.item?.origin ?? 'https://',
+  );
   late final _user = TextEditingController(text: widget.item?.username ?? '');
   late final _pass = TextEditingController(text: widget.item?.password ?? '');
   late final _notes = TextEditingController(text: widget.item?.notes ?? '');
@@ -511,8 +602,14 @@ class _LoginEditScreenState extends State<LoginEditScreen> {
       builder: (c) => AlertDialog(
         title: const Text('Delete this login?'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Delete')),
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Delete'),
+          ),
         ],
       ),
     );
@@ -523,13 +620,20 @@ class _LoginEditScreenState extends State<LoginEditScreen> {
 
   @override
   Widget build(BuildContext context) {
-    Widget field(TextEditingController c, String label, {TextInputType? type}) => TextField(
+    Widget field(
+      TextEditingController c,
+      String label, {
+      TextInputType? type,
+    }) => TextField(
       controller: c,
       keyboardType: type,
       autocorrect: false,
       enableSuggestions: false,
       enableIMEPersonalizedLearning: false,
-      decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
+      decoration: InputDecoration(
+        labelText: label,
+        border: const OutlineInputBorder(),
+      ),
     );
     return Scaffold(
       appBar: AppBar(
@@ -541,7 +645,11 @@ class _LoginEditScreenState extends State<LoginEditScreen> {
               onPressed: _delete,
               icon: const Icon(Icons.delete_outline),
             ),
-          IconButton(tooltip: 'Save', onPressed: _save, icon: const Icon(Icons.check)),
+          IconButton(
+            tooltip: 'Save',
+            onPressed: _save,
+            icon: const Icon(Icons.check),
+          ),
         ],
       ),
       body: ListView(
@@ -579,7 +687,10 @@ class _LoginEditScreenState extends State<LoginEditScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Generate a password', style: Theme.of(context).textTheme.titleSmall),
+                  Text(
+                    'Generate a password',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
                   Row(
                     children: [
                       Text('$_length characters'),
@@ -622,7 +733,10 @@ class _LoginEditScreenState extends State<LoginEditScreen> {
             controller: _notes,
             maxLines: 4,
             enableIMEPersonalizedLearning: false,
-            decoration: const InputDecoration(labelText: 'Notes', border: OutlineInputBorder()),
+            decoration: const InputDecoration(
+              labelText: 'Notes',
+              border: OutlineInputBorder(),
+            ),
           ),
         ],
       ),

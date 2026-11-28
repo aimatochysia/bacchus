@@ -21,7 +21,11 @@ class SettingsScreen extends StatelessWidget {
     this.lock,
     this.onDarkChanged,
     this.onKeyboardChanged,
+    this.onSelfTest,
   });
+
+  /// Runs the privacy self-test (results and debug log open in a sheet).
+  final VoidCallback? onSelfTest;
 
   final VoidCallback? onKeyboardChanged;
 
@@ -116,14 +120,18 @@ class SettingsScreen extends StatelessWidget {
               SwitchListTile(
                 secondary: const Icon(Icons.history),
                 title: const Text('Save history'),
-                subtitle: const Text('Encrypted on this device. Private tabs are never saved.'),
+                subtitle: const Text(
+                  'Encrypted on this device. Private tabs are never saved.',
+                ),
                 value: s.saveHistory,
                 onChanged: (v) => s.saveHistory = v,
               ),
               SwitchListTile(
                 secondary: const Icon(Icons.manage_search),
                 title: const Text('Save search terms'),
-                subtitle: const Text('Lets history show what you searched for.'),
+                subtitle: const Text(
+                  'Lets history show what you searched for.',
+                ),
                 value: s.saveQueries,
                 onChanged: s.saveHistory ? (v) => s.saveQueries = v : null,
               ),
@@ -153,7 +161,9 @@ class SettingsScreen extends StatelessWidget {
               SwitchListTile(
                 secondary: const Icon(Icons.dark_mode_outlined),
                 title: const Text('Dark mode for sites'),
-                subtitle: const Text('Built-in Dark Reader. Change it per site from the shield.'),
+                subtitle: const Text(
+                  'Built-in Dark Reader. Change it per site from the shield.',
+                ),
                 value: s.darkPages,
                 onChanged: (v) {
                   s.darkPages = v;
@@ -161,15 +171,36 @@ class SettingsScreen extends StatelessWidget {
                 },
               ),
               for (final (label, get, set, min, max) in [
-                ('Brightness', () => s.darkBrightness, (int v) => s.darkBrightness = v, 50, 150),
-                ('Contrast', () => s.darkContrast, (int v) => s.darkContrast = v, 50, 150),
-                ('Sepia', () => s.darkSepia, (int v) => s.darkSepia = v, 0, 100),
+                (
+                  'Brightness',
+                  () => s.darkBrightness,
+                  (int v) => s.darkBrightness = v,
+                  50,
+                  150,
+                ),
+                (
+                  'Contrast',
+                  () => s.darkContrast,
+                  (int v) => s.darkContrast = v,
+                  50,
+                  150,
+                ),
+                (
+                  'Sepia',
+                  () => s.darkSepia,
+                  (int v) => s.darkSepia = v,
+                  0,
+                  100,
+                ),
               ])
                 ListTile(
                   contentPadding: const EdgeInsets.only(left: 72, right: 16),
                   title: Text('$label ${get()}%'),
                   subtitle: Slider(
-                    value: get().toDouble().clamp(min.toDouble(), max.toDouble()),
+                    value: get().toDouble().clamp(
+                      min.toDouble(),
+                      max.toDouble(),
+                    ),
                     min: min.toDouble(),
                     max: max.toDouble(),
                     divisions: (max - min) ~/ 5,
@@ -206,7 +237,9 @@ class SettingsScreen extends StatelessWidget {
                       s.appLock = true;
                       Navigator.push(
                         context,
-                        MaterialPageRoute<void>(builder: (_) => SetPinScreen(lock: lock!)),
+                        MaterialPageRoute<void>(
+                          builder: (_) => SetPinScreen(lock: lock!),
+                        ),
                       );
                     } else {
                       lock!.turnOff();
@@ -219,7 +252,9 @@ class SettingsScreen extends StatelessWidget {
                     title: const Text('Change PIN'),
                     onTap: () => Navigator.push(
                       context,
-                      MaterialPageRoute<void>(builder: (_) => SetPinScreen(lock: lock!)),
+                      MaterialPageRoute<void>(
+                        builder: (_) => SetPinScreen(lock: lock!),
+                      ),
                     ),
                   ),
                   SwitchListTile(
@@ -254,14 +289,18 @@ class SettingsScreen extends StatelessWidget {
               SwitchListTile(
                 secondary: const Icon(Icons.password),
                 title: const Text('Offer to save passwords'),
-                subtitle: const Text('Saved in the encrypted vault. Never in private tabs.'),
+                subtitle: const Text(
+                  'Saved in the encrypted vault. Never in private tabs.',
+                ),
                 value: s.offerSavePasswords,
                 onChanged: (v) => s.offerSavePasswords = v,
               ),
               for (final site in s.neverSave)
                 ListTile(
                   leading: const Icon(Icons.do_not_disturb_on_outlined),
-                  title: Text('Never save on ${Uri.tryParse(site)?.host ?? site}'),
+                  title: Text(
+                    'Never save on ${Uri.tryParse(site)?.host ?? site}',
+                  ),
                   trailing: IconButton(
                     icon: const Icon(Icons.close),
                     onPressed: () => s.removeNeverSave(site),
@@ -280,7 +319,9 @@ class SettingsScreen extends StatelessWidget {
               ),
               ListTile(
                 leading: const Icon(Icons.update),
-                title: Text(safety.updating ? 'Updating lists…' : 'Update lists now'),
+                title: Text(
+                  safety.updating ? 'Updating lists…' : 'Update lists now',
+                ),
                 subtitle: Text(_listsSummary()),
                 enabled: safety.available && !safety.updating,
                 onTap: onUpdateLists,
@@ -319,7 +360,9 @@ class SettingsScreen extends StatelessWidget {
                 subtitle: Text('${popups.rules.length} remembered'),
                 onTap: () => Navigator.push(
                   context,
-                  MaterialPageRoute<void>(builder: (_) => _PopupSites(popups: popups)),
+                  MaterialPageRoute<void>(
+                    builder: (_) => _PopupSites(popups: popups),
+                  ),
                 ),
               ),
               section('About'),
@@ -331,10 +374,27 @@ class SettingsScreen extends StatelessWidget {
                   'nothing leaves the device unless you open it. MPL-2.0.',
                 ),
               ),
+              if (onSelfTest != null)
+                ListTile(
+                  leading: const Icon(Icons.science_outlined),
+                  title: const Text('Run privacy self-test'),
+                  subtitle: const Text(
+                    'Checks that blocking, encryption and the other protections work. '
+                    'The results and a debug log can be exported.',
+                  ),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    onSelfTest!();
+                  },
+                ),
               ListTile(
                 leading: const Icon(Icons.description_outlined),
                 title: const Text('Open-source licenses'),
-                onTap: () => showLicensePage(context: context, applicationName: 'Bacchus'),
+                onTap: () => showLicensePage(
+                  context: context,
+                  applicationName: 'Bacchus',
+                  applicationLegalese: 'MPL-2.0. Built on Mozilla GeckoView.',
+                ),
               ),
             ],
           ),
@@ -352,7 +412,9 @@ extension on SettingsScreen {
     final when = t == null
         ? 'never updated'
         : 'updated ${t.year}-${t.month.toString().padLeft(2, '0')}-${t.day.toString().padLeft(2, '0')}';
-    final errs = safety.lastError.isEmpty ? '' : '\nLast error: ${safety.lastError.values.first}';
+    final errs = safety.lastError.isEmpty
+        ? ''
+        : '\nLast error: ${safety.lastError.values.first}';
     return '${c['phishing_hosts'] ?? 0} phishing domains, ${c['malware_urls'] ?? 0} malware URLs, '
         '${c['malware_hashes'] ?? 0} malware hashes; $when$errs';
   }
@@ -382,7 +444,10 @@ extension on SettingsScreen {
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
             onPressed: () => Navigator.pop(c, ctl.text.trim()),
             child: const Text('Save'),
@@ -405,7 +470,8 @@ class _PopupSites extends StatefulWidget {
 class _PopupSitesState extends State<_PopupSites> {
   @override
   Widget build(BuildContext context) {
-    final rules = widget.popups.rules.entries.toList()..sort((a, b) => a.key.compareTo(b.key));
+    final rules = widget.popups.rules.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
     return Scaffold(
       appBar: AppBar(title: const Text('Popup rules')),
       body: rules.isEmpty
@@ -415,7 +481,9 @@ class _PopupSitesState extends State<_PopupSites> {
                 for (final r in rules)
                   ListTile(
                     leading: Icon(
-                      r.value == SitePopupRule.allow ? Icons.check_circle_outline : Icons.block,
+                      r.value == SitePopupRule.allow
+                          ? Icons.check_circle_outline
+                          : Icons.block,
                     ),
                     title: Text(Uri.tryParse(r.key)?.host ?? r.key),
                     subtitle: Text(
@@ -426,7 +494,8 @@ class _PopupSitesState extends State<_PopupSites> {
                     trailing: IconButton(
                       tooltip: 'Forget',
                       icon: const Icon(Icons.close),
-                      onPressed: () => setState(() => widget.popups.forget(r.key)),
+                      onPressed: () =>
+                          setState(() => widget.popups.forget(r.key)),
                     ),
                   ),
               ],

@@ -14,15 +14,21 @@ enum SearchEngine {
   final String label;
   final String home;
 
-  static SearchEngine byName(String? name) =>
-      SearchEngine.values.firstWhere((e) => e.name == name, orElse: () => SearchEngine.startpage);
+  static SearchEngine byName(String? name) => SearchEngine.values.firstWhere(
+    (e) => e.name == name,
+    orElse: () => SearchEngine.startpage,
+  );
 }
 
 /// Where to go for a search. For Startpage with POST (the default), the URL is
 /// a tiny local page that submits the query as a form, so the search terms
 /// never appear in any URL, Referer header or the engine's session history
 /// (docs/PLAN.md 3.6).
-String searchUrl(SearchEngine engine, String query, {bool startpagePost = true}) {
+String searchUrl(
+  SearchEngine engine,
+  String query, {
+  bool startpagePost = true,
+}) {
   final q = Uri.encodeQueryComponent(query);
   switch (engine) {
     case SearchEngine.startpage:
@@ -54,5 +60,10 @@ String startpagePostPage(String query) {
       '<script>var n=performance.getEntriesByType("navigation")[0];'
       'if(n&&n.type==="back_forward"){history.back()}else{document.getElementById("f").submit()}'
       '</script>';
-  return Uri.dataFromString(html, mimeType: 'text/html', encoding: utf8, base64: true).toString();
+  return Uri.dataFromString(
+    html,
+    mimeType: 'text/html',
+    encoding: utf8,
+    base64: true,
+  ).toString();
 }

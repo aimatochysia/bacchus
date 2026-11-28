@@ -18,8 +18,14 @@ void main() {
   });
 
   test('tracking tag stripping check', () {
-    expect(checkStripped('https://example.com/?keep=1').status, TestStatus.pass);
-    expect(checkStripped('https://example.com/?fbclid=a&keep=1').status, TestStatus.fail);
+    expect(
+      checkStripped('https://example.com/?keep=1').status,
+      TestStatus.pass,
+    );
+    expect(
+      checkStripped('https://example.com/?fbclid=a&keep=1').status,
+      TestStatus.fail,
+    );
     expect(
       checkStripped('https://example.com/').status,
       TestStatus.fail,

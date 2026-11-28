@@ -11,18 +11,22 @@ import 'src/browser_screen.dart';
 import 'src/core/native.dart';
 import 'src/core/store.dart';
 import 'src/core/vault.dart';
+import 'src/licenses.dart';
 import 'src/lock_screen.dart';
+import 'src/onboarding.dart';
 import 'src/safety.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  registerLicenses();
   final store = await Store.openOnDevice();
   final safety = await Safety.openOnDevice();
   NativeCore? core;
   VaultService? vault;
   try {
     core = NativeCore.load();
-    final dir = await const MethodChannel('bacchus/keys').invokeMethod<String>('filesDir');
+    final dir = await const MethodChannel('bacchus/keys')
+        .invokeMethod<String>('filesDir');
     vault = VaultService(core, '$dir/vault.bchv')..refresh();
   } on Object {
     core = null;
@@ -92,7 +96,7 @@ class _BacchusAppState extends State<BacchusApp> with WidgetsBindingObserver {
       theme: ThemeData(colorSchemeSeed: _seed, brightness: Brightness.light),
       darkTheme: ThemeData(colorSchemeSeed: _seed, brightness: Brightness.dark),
       home: ListenableBuilder(
-        listenable: widget.lock,
+        listenable: Listenable.merge([widget.lock, widget.settings]),
         builder: (context, _) => Stack(
           children: [
             BrowserScreen(
@@ -102,8 +106,17 @@ class _BacchusAppState extends State<BacchusApp> with WidgetsBindingObserver {
               vault: widget.vault,
               lock: widget.lock,
             ),
-            if (widget.lock.needsSetup)
-              Positioned.fill(child: SetPinScreen(lock: widget.lock, firstRun: true))
+            if (!widget.settings.onboarded)
+              Positioned.fill(
+                child: OnboardingScreen(
+                  settings: widget.settings,
+                  vault: widget.vault,
+                ),
+              )
+            else if (widget.lock.needsSetup)
+              Positioned.fill(
+                child: SetPinScreen(lock: widget.lock, firstRun: true),
+              )
             else if (widget.lock.locked)
               Positioned.fill(child: LockScreen(lock: widget.lock)),
           ],

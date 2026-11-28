@@ -41,7 +41,8 @@ class AppLock extends ChangeNotifier {
   Future<void> setPin(String pin) async {
     final core = _core;
     if (core == null) throw StateError('core not available');
-    _settings.appPinHash = await core.callAsync('pin.hash', {'pin': pin}) as String;
+    _settings.appPinHash =
+        await core.callAsync('pin.hash', {'pin': pin}) as String;
     locked = false;
     notifyListeners();
   }
@@ -50,13 +51,19 @@ class AppLock extends ChangeNotifier {
   Future<bool> tryPin(String pin) async {
     if (waitLeft != null) return false;
     final ok =
-        await _core?.callAsync('pin.verify', {'stored': _settings.appPinHash, 'pin': pin}) == true;
+        await _core?.callAsync('pin.verify', {
+          'stored': _settings.appPinHash,
+          'pin': pin,
+        }) ==
+        true;
     if (ok) {
       unlock();
     } else {
       _failures++;
       if (_failures >= 5) {
-        _blockedUntil = DateTime.now().add(Duration(seconds: 30 * pow(2, _failures - 5).toInt()));
+        _blockedUntil = DateTime.now().add(
+          Duration(seconds: 30 * pow(2, _failures - 5).toInt()),
+        );
       }
       notifyListeners();
     }
@@ -83,7 +90,9 @@ class AppLock extends ChangeNotifier {
   void onResume() {
     final t = _backgroundAt;
     _backgroundAt = null;
-    if (enabled && t != null && DateTime.now().difference(t) >= _settings.appLockAfter) {
+    if (enabled &&
+        t != null &&
+        DateTime.now().difference(t) >= _settings.appLockAfter) {
       locked = true;
       notifyListeners();
     }

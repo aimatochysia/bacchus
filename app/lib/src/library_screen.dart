@@ -64,10 +64,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   void _reload() {
     try {
-      _visits = widget.store?.history(search: _search.isEmpty ? null : _search) ?? const [];
+      _visits =
+          widget.store?.history(search: _search.isEmpty ? null : _search) ??
+          const [];
     } on Object catch (e) {
       _visits = const [];
-      WidgetsBinding.instance.addPostFrameCallback((_) => _snack(context, 'History: $e'));
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _snack(context, 'History: $e'),
+      );
     }
     setState(() {});
   }
@@ -77,10 +81,18 @@ class _HistoryScreenState extends State<HistoryScreen> {
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('Clear all history?'),
-        content: const Text('This removes every visited page and saved search.'),
+        content: const Text(
+          'This removes every visited page and saved search.',
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Clear')),
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Clear'),
+          ),
         ],
       ),
     );
@@ -137,7 +149,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
                               key: ValueKey(v.id),
                               direction: DismissDirection.endToStart,
                               background: Container(
-                                color: Theme.of(context).colorScheme.errorContainer,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .errorContainer,
                                 alignment: Alignment.centerRight,
                                 padding: const EdgeInsets.only(right: 16),
                                 child: const Icon(Icons.delete_outline),
@@ -148,8 +162,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                 setState(() {});
                               },
                               child: ListTile(
-                                leading: Icon(v.query != null ? Icons.search : Icons.public),
-                                title: Text(v.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                leading: Icon(
+                                  v.query != null ? Icons.search : Icons.public,
+                                ),
+                                title: Text(
+                                  v.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                                 subtitle: Text(
                                   '${_when(v.time)}  ·  ${Uri.tryParse(v.url)?.host ?? v.url}',
                                   maxLines: 1,
@@ -204,9 +224,16 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('Rename bookmark'),
-        content: TextField(controller: ctl, autofocus: true, enableIMEPersonalizedLearning: false),
+        content: TextField(
+          controller: ctl,
+          autofocus: true,
+          enableIMEPersonalizedLearning: false,
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
             onPressed: () => Navigator.pop(c, ctl.text.trim()),
             child: const Text('Save'),
@@ -224,7 +251,11 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
     final html = widget.store?.exportBookmarksHtml();
     if (html == null) return;
     try {
-      if (await saveTextFile('bacchus-bookmarks.html', html, mime: 'text/html')) {
+      if (await saveTextFile(
+        'bacchus-bookmarks.html',
+        html,
+        mime: 'text/html',
+      )) {
         if (mounted) _snack(context, 'Bookmarks exported');
       }
     } on PlatformException catch (e) {
@@ -255,8 +286,14 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
             PopupMenuButton<String>(
               onSelected: (v) => v == 'import' ? _import() : _export(),
               itemBuilder: (_) => const [
-                PopupMenuItem(value: 'import', child: Text('Import from HTML file')),
-                PopupMenuItem(value: 'export', child: Text('Export as HTML file')),
+                PopupMenuItem(
+                  value: 'import',
+                  child: Text('Import from HTML file'),
+                ),
+                PopupMenuItem(
+                  value: 'export',
+                  child: Text('Export as HTML file'),
+                ),
               ],
             ),
         ],
@@ -264,14 +301,24 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
       body: store == null
           ? const _Unavailable()
           : _items.isEmpty
-          ? const Center(child: Text('No bookmarks yet. Use the menu on a page to add one.'))
+          ? const Center(
+              child: Text(
+                'No bookmarks yet. Use the menu on a page to add one.',
+              ),
+            )
           : ListView.builder(
               itemCount: _items.length,
               itemBuilder: (context, i) {
                 final b = _items[i];
                 return ListTile(
-                  leading: Icon(b.query != null ? Icons.search : Icons.bookmark_outline),
-                  title: Text(b.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  leading: Icon(
+                    b.query != null ? Icons.search : Icons.bookmark_outline,
+                  ),
+                  title: Text(
+                    b.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                   subtitle: Text(
                     b.query != null ? 'Saved search' : b.url,
                     maxLines: 1,

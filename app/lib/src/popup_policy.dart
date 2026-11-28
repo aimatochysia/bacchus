@@ -28,7 +28,8 @@ class PopupPolicy {
   final Store? _store;
   final Map<String, SitePopupRule> _rules = {};
 
-  SitePopupRule ruleFor(String openerUrl) => _rules[siteKey(openerUrl)] ?? SitePopupRule.ask;
+  SitePopupRule ruleFor(String openerUrl) =>
+      _rules[siteKey(openerUrl)] ?? SitePopupRule.ask;
 
   void _remember(String key, SitePopupRule rule) {
     if (rule == SitePopupRule.ask) {

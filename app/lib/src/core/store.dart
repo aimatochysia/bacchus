@@ -22,7 +22,8 @@ class Visit {
     DateTime.fromMillisecondsSinceEpoch((j['time'] as int) * 1000),
   );
 
-  String get label => query != null ? 'Startpage: $query' : (title.isEmpty ? url : title);
+  String get label =>
+      query != null ? 'Startpage: $query' : (title.isEmpty ? url : title);
 }
 
 class Bookmark {
@@ -32,10 +33,15 @@ class Bookmark {
   final String title;
   final String? query;
 
-  factory Bookmark.fromJson(Map<String, dynamic> j) =>
-      Bookmark(j['id'] as int, j['url'] as String, j['title'] as String, j['query'] as String?);
+  factory Bookmark.fromJson(Map<String, dynamic> j) => Bookmark(
+    j['id'] as int,
+    j['url'] as String,
+    j['title'] as String,
+    j['query'] as String?,
+  );
 
-  String get label => title.isNotEmpty ? title : (query != null ? 'Startpage: $query' : url);
+  String get label =>
+      title.isNotEmpty ? title : (query != null ? 'Startpage: $query' : url);
 }
 
 /// Typed access to the encrypted store in the Rust core (history, bookmarks,
@@ -67,7 +73,8 @@ class Store {
   }
 
   int visit(String url, String title, {String? query}) =>
-      _core.call('store.visit', {'url': url, 'title': title, 'query': query}) as int;
+      _core.call('store.visit', {'url': url, 'title': title, 'query': query})
+          as int;
 
   List<Visit> history({String? search, int limit = 500}) =>
       (_core.call('store.history', {'search': search, 'limit': limit}) as List)
@@ -75,36 +82,46 @@ class Store {
           .toList();
 
   void deleteVisit(int id) => _core.call('store.delete_visit', {'id': id});
-  int pruneHistory(int days) => _core.call('store.prune_history', {'days': days}) as int;
+  int pruneHistory(int days) =>
+      _core.call('store.prune_history', {'days': days}) as int;
   void clearHistory() => _core.call('store.clear_history');
 
-  int addBookmark(String url, String title, {String? query}) =>
-      _core.call('store.add_bookmark', {'url': url, 'title': title, 'query': query}) as int;
+  int addBookmark(String url, String title, {String? query}) => _core.call(
+    'store.add_bookmark',
+    {'url': url, 'title': title, 'query': query},
+  ) as int;
   void renameBookmark(int id, String title) =>
       _core.call('store.rename_bookmark', {'id': id, 'title': title});
-  void removeBookmark(int id) => _core.call('store.remove_bookmark', {'id': id});
+  void removeBookmark(int id) =>
+      _core.call('store.remove_bookmark', {'id': id});
   List<Bookmark> bookmarks() => (_core.call('store.bookmarks') as List)
       .map((e) => Bookmark.fromJson(Map<String, dynamic>.from(e as Map)))
       .toList();
   Bookmark? findBookmark(String url) {
     final b = _core.call('store.find_bookmark', {'url': url});
-    return b == null ? null : Bookmark.fromJson(Map<String, dynamic>.from(b as Map));
+    return b == null
+        ? null
+        : Bookmark.fromJson(Map<String, dynamic>.from(b as Map));
   }
 
   void clearBookmarks() => _core.call('store.clear_bookmarks');
-  String exportBookmarksHtml() => _core.call('store.export_bookmarks_html') as String;
+  String exportBookmarksHtml() =>
+      _core.call('store.export_bookmarks_html') as String;
   int importBookmarksHtml(String html) =>
       _core.call('store.import_bookmarks_html', {'html': html}) as int;
 
-  Map<String, String> settings() => Map<String, String>.from(_core.call('store.settings') as Map);
+  Map<String, String> settings() =>
+      Map<String, String>.from(_core.call('store.settings') as Map);
   void setSetting(String key, String? value) =>
       _core.call('store.set_setting', {'key': key, 'value': value});
 
-  Map<String, dynamic> site(String site) =>
-      Map<String, dynamic>.from(_core.call('store.site', {'site': site}) as Map);
-  Map<String, Map<String, dynamic>> sites() => (_core.call('store.sites') as Map).map(
-    (k, v) => MapEntry(k as String, Map<String, dynamic>.from(v as Map)),
+  Map<String, dynamic> site(String site) => Map<String, dynamic>.from(
+    _core.call('store.site', {'site': site}) as Map,
   );
+  Map<String, Map<String, dynamic>> sites() =>
+      (_core.call('store.sites') as Map).map(
+        (k, v) => MapEntry(k as String, Map<String, dynamic>.from(v as Map)),
+      );
   void setSite(String site, Map<String, dynamic> settings) =>
       _core.call('store.set_site', {'site': site, 'settings': settings});
   void setPopupRule(String site, String rule) =>

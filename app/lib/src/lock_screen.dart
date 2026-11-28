@@ -11,7 +11,12 @@ import 'auth.dart';
 
 /// Digit pad drawn by the app, so no system keyboard sees the PIN.
 class PinPad extends StatefulWidget {
-  const PinPad({super.key, required this.onSubmit, this.minLength = 4, this.maxLength = 12});
+  const PinPad({
+    super.key,
+    required this.onSubmit,
+    this.minLength = 4,
+    this.maxLength = 12,
+  });
   final Future<bool> Function(String pin) onSubmit;
   final int minLength;
   final int maxLength;
@@ -96,7 +101,10 @@ class _PinPadState extends State<PinPad> {
                   ),
                 ),
               if (_digits.isEmpty)
-                Text(_wrong ? 'Wrong PIN' : ' ', style: TextStyle(color: scheme.error)),
+                Text(
+                  _wrong ? 'Wrong PIN' : ' ',
+                  style: TextStyle(color: scheme.error),
+                ),
             ],
           ),
         ),
@@ -106,7 +114,10 @@ class _PinPadState extends State<PinPad> {
           [4, 5, 6],
           [7, 8, 9],
         ])
-          Row(mainAxisSize: MainAxisSize.min, children: [for (final d in row) digit(d)]),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [for (final d in row) digit(d)],
+          ),
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -190,10 +201,15 @@ class _LockScreenState extends State<LockScreen> {
                   filterQuality: FilterQuality.none,
                 ),
                 const SizedBox(height: 12),
-                Text('Bacchus is locked', style: Theme.of(context).textTheme.titleLarge),
+                Text(
+                  'Bacchus is locked',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
                 const SizedBox(height: 4),
                 Text(
-                  wait != null ? 'Too many tries. Wait ${wait.inSeconds + 1} s.' : 'Enter your PIN',
+                  wait != null
+                      ? 'Too many tries. Wait ${wait.inSeconds + 1} s.'
+                      : 'Enter your PIN',
                 ),
                 const SizedBox(height: 16),
                 PinPad(onSubmit: widget.lock.tryPin),
@@ -258,7 +274,10 @@ class _SetPinScreenState extends State<SetPinScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (widget.firstRun) ...[
-                  Text('Lock Bacchus', style: Theme.of(context).textTheme.headlineSmall),
+                  Text(
+                    'Lock Bacchus',
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
                   const SizedBox(height: 8),
                   const Text(
                     'Choose a PIN (4 to 12 digits) to open Bacchus. You can also use your '
@@ -269,7 +288,12 @@ class _SetPinScreenState extends State<SetPinScreen> {
                 ],
                 Text(_first == null ? 'Enter a new PIN' : 'Enter it again'),
                 if (_error != null)
-                  Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                  Text(
+                    _error!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
                 const SizedBox(height: 12),
                 PinPad(key: ValueKey(_first == null), onSubmit: _submit),
                 if (widget.firstRun)

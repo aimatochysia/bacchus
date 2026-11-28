@@ -93,6 +93,11 @@ jobs:
         run: |
           rustup target add wasm32-unknown-unknown
           tool/build_shields.sh
+      - name: Build Rust core for the host (Dart FFI tests)
+        working-directory: core
+        run: cargo build --release -p bacchus-core
+      - name: License lists up to date
+        run: python3 tool/third_party.py --check
       - name: Build signed APKs
         working-directory: app
         env:
@@ -102,6 +107,7 @@ jobs:
         run: |
           flutter --disable-analytics
           flutter pub get
+          flutter analyze
           flutter test
           mkdir -p ../dist
           for pair in android-arm64:arm64-v8a android-arm:armeabi-v7a android-x64:x86_64; do

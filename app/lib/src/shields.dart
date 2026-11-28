@@ -53,7 +53,8 @@ class ShieldsController extends ChangeNotifier {
 
   Future<void> _loadRfp() async {
     try {
-      rfpAtStart = (await _app.invokeListMethod<String>('rfpExemptions')) ?? const [];
+      rfpAtStart =
+          (await _app.invokeListMethod<String>('rfpExemptions')) ?? const [];
     } on Object {
       rfpAtStart = const [];
     }
@@ -63,7 +64,8 @@ class ShieldsController extends ChangeNotifier {
   Map<String, dynamic> site(String url) => _sites[siteKey(url)] ?? const {};
 
   bool shieldsOn(String url) => site(url)['shields_off'] != true;
-  bool fingerprintingRelaxed(String url) => site(url)['relax_fingerprinting'] == true;
+  bool fingerprintingRelaxed(String url) =>
+      site(url)['relax_fingerprinting'] == true;
 
   void _save(String url, Map<String, dynamic> settings) {
     final key = siteKey(url);
@@ -74,7 +76,8 @@ class ShieldsController extends ChangeNotifier {
     } on Object {
       current = null;
     }
-    final merged = {...?(current ?? _sites[key]), ...settings}..removeWhere((k, v) => v == null);
+    final merged = {...?(current ?? _sites[key]), ...settings}
+      ..removeWhere((k, v) => v == null);
     _sites[key] = merged;
     try {
       _store?.setSite(key, merged);
@@ -99,7 +102,8 @@ class ShieldsController extends ChangeNotifier {
 
   /// Per-site dark mode: null follows the global switch.
   bool? darkOverride(String url) => site(url)['dark_mode'] as bool?;
-  bool darkOn(String url) => darkOverride(url) ?? (_settings?.darkPages ?? false);
+  bool darkOn(String url) =>
+      darkOverride(url) ?? (_settings?.darkPages ?? false);
 
   Future<void> setDarkOverride(String url, bool? on) async {
     final key = siteKey(url);
@@ -145,7 +149,9 @@ class ShieldsController extends ChangeNotifier {
       if (h != null && h.isNotEmpty) hosts.addAll([h, '*.$h']);
     }
     try {
-      await _app.invokeMethod('setRfpExemptions', {'hosts': hosts.toList()..sort()});
+      await _app.invokeMethod('setRfpExemptions', {
+        'hosts': hosts.toList()..sort(),
+      });
     } on Object {
       // Not on Android.
     }
@@ -184,6 +190,9 @@ class ShieldsController extends ChangeNotifier {
   }
 
   List<String> get sitesWithShieldsOff =>
-      _sites.entries.where((e) => e.value['shields_off'] == true).map((e) => e.key).toList()
+      _sites.entries
+          .where((e) => e.value['shields_off'] == true)
+          .map((e) => e.key)
+          .toList()
         ..sort();
 }

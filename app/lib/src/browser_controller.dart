@@ -38,7 +38,8 @@ class TabState {
   /// Query of the Startpage results page currently shown, if any.
   String? query;
 
-  String get label => title.isNotEmpty ? title : (url.isEmpty ? 'New tab' : url);
+  String get label =>
+      title.isNotEmpty ? title : (url.isEmpty ? 'New tab' : url);
 }
 
 /// Dart side of the `bacchus/browser` channel (BrowserChannel.kt): tabs and
@@ -86,7 +87,8 @@ class BrowserController extends ChangeNotifier {
   Future<List<Map<String, Object?>>> Function(String domain)? onLoginFetch;
 
   /// Several logins fit a form: return the chosen guid, or null.
-  Future<String?> Function(int tab, List<Map<String, dynamic>> options)? onLoginSelect;
+  Future<String?> Function(int tab, List<Map<String, dynamic>> options)?
+  onLoginSelect;
 
   /// A login form was submitted with these credentials.
   void Function(int tab, Map<String, dynamic> login)? onLoginSave;
@@ -97,7 +99,11 @@ class BrowserController extends ChangeNotifier {
   /// Download events (onDownloadStart/Progress/Done/Failed) with their data.
   void Function(String event, Map<String, dynamic> data)? onDownload;
 
-  Future<int> newTab({bool private = false, String? url, bool select = true}) async {
+  Future<int> newTab({
+    bool private = false,
+    String? url,
+    bool select = true,
+  }) async {
     final id = await _channel.invokeMethod<int>('newTab', {
       'private': private,
       'url': url,
@@ -117,7 +123,9 @@ class BrowserController extends ChangeNotifier {
     if (_activeId == id) {
       // Prefer another tab of the same kind, else any tab.
       final same = _tabs.values.where((t) => t.private == closed?.private);
-      final next = same.isNotEmpty ? same.last : (_tabs.isEmpty ? null : _tabs.values.last);
+      final next = same.isNotEmpty
+          ? same.last
+          : (_tabs.isEmpty ? null : _tabs.values.last);
       _activeId = null;
       if (next != null) await selectTab(next.id);
     }
@@ -139,12 +147,18 @@ class BrowserController extends ChangeNotifier {
   }
 
   Future<void> back() => _channel.invokeMethod('back', {'tab': _activeId});
-  Future<void> forward() => _channel.invokeMethod('forward', {'tab': _activeId});
+  Future<void> forward() =>
+      _channel.invokeMethod('forward', {'tab': _activeId});
   Future<void> reload() => _channel.invokeMethod('reload', {'tab': _activeId});
   Future<void> stop() => _channel.invokeMethod('stop', {'tab': _activeId});
 
-  Future<void> shieldsConfig({required bool enabled, required List<String> shieldsOff}) =>
-      _channel.invokeMethod('shieldsConfig', {'enabled': enabled, 'shieldsOff': shieldsOff});
+  Future<void> shieldsConfig({
+    required bool enabled,
+    required List<String> shieldsOff,
+  }) => _channel.invokeMethod('shieldsConfig', {
+    'enabled': enabled,
+    'shieldsOff': shieldsOff,
+  });
 
   /// Closes every tab and clears all web data in the engine.
   Future<void> burn() async {
@@ -155,15 +169,19 @@ class BrowserController extends ChangeNotifier {
   }
 
   /// Clears cookies, storage and cache of one site (base domain).
-  Future<void> forgetSite(String host) => _channel.invokeMethod('forgetSite', {'host': host});
+  Future<void> forgetSite(String host) =>
+      _channel.invokeMethod('forgetSite', {'host': host});
 
   /// Returns true if a physical keyboard is connected.
   Future<bool> setBuiltInKeyboard(bool on) async =>
-      await _channel.invokeMethod<bool>('setBuiltInKeyboard', {'on': on}) ?? false;
+      await _channel.invokeMethod<bool>('setBuiltInKeyboard', {'on': on}) ??
+      false;
   Future<void> kbCommit(String text) =>
       _channel.invokeMethod('kbCommit', {'tab': _activeId, 'text': text});
-  Future<void> kbDelete() => _channel.invokeMethod('kbDelete', {'tab': _activeId});
-  Future<void> kbEnter() => _channel.invokeMethod('kbEnter', {'tab': _activeId});
+  Future<void> kbDelete() =>
+      _channel.invokeMethod('kbDelete', {'tab': _activeId});
+  Future<void> kbEnter() =>
+      _channel.invokeMethod('kbEnter', {'tab': _activeId});
 
   /// Hides the built-in keyboard for the page without blurring the input.
   void hidePageKeyboard() {
@@ -176,8 +194,10 @@ class BrowserController extends ChangeNotifier {
   Future<void> shieldsUpdate() => _channel.invokeMethod('shieldsUpdate');
   Future<void> shieldsStatus() => _channel.invokeMethod('shieldsStatus');
 
-  Future<void> downloadCancel(int id) => _channel.invokeMethod('downloadCancel', {'id': id});
-  Future<void> downloadDiscard(int id) => _channel.invokeMethod('downloadDiscard', {'id': id});
+  Future<void> downloadCancel(int id) =>
+      _channel.invokeMethod('downloadCancel', {'id': id});
+  Future<void> downloadDiscard(int id) =>
+      _channel.invokeMethod('downloadDiscard', {'id': id});
 
   /// GET [url] through Gecko's network stack (encrypted DNS, no cookies).
   Future<({int status, String body})> fetch(
@@ -218,7 +238,9 @@ class BrowserController extends ChangeNotifier {
       }
     }
     if (call.method == 'loginSelect') {
-      final opts = (args['value'] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      final opts = (args['value'] as List)
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
       try {
         return await onLoginSelect?.call(args['tab'] as int, opts);
       } on Object {
@@ -226,7 +248,10 @@ class BrowserController extends ChangeNotifier {
       }
     }
     if (call.method == 'onLoginSave') {
-      onLoginSave?.call(args['tab'] as int, Map<String, dynamic>.from(args['value'] as Map));
+      onLoginSave?.call(
+        args['tab'] as int,
+        Map<String, dynamic>.from(args['value'] as Map),
+      );
       return null;
     }
     if (call.method == 'checkLoad') {
@@ -252,7 +277,8 @@ class BrowserController extends ChangeNotifier {
       case 'onPageStart':
         t.url = value as String;
         t.loading = true;
-        if (Uri.tryParse(t.url)?.host == 'www.startpage.com' && t.url.contains('/sp/search')) {
+        if (Uri.tryParse(t.url)?.host == 'www.startpage.com' &&
+            t.url.contains('/sp/search')) {
           if (t.pendingQuery != null) t.query = t.pendingQuery;
         } else if (!t.url.startsWith('data:')) {
           t.query = null;
@@ -277,7 +303,9 @@ class BrowserController extends ChangeNotifier {
         t.title = value as String;
       case 'onPopupBlocked':
         final m = Map<String, dynamic>.from(value as Map);
-        onPopup?.call(PopupRequest(id, m['opener'] as String, m['target'] as String));
+        onPopup?.call(
+          PopupRequest(id, m['opener'] as String, m['target'] as String),
+        );
         return null;
     }
     notifyListeners();

@@ -87,13 +87,22 @@ class BrowserScreen extends StatefulWidget {
 }
 
 class _BrowserScreenState extends State<BrowserScreen> {
-  late final BrowserController _browser = widget.controller ?? BrowserController();
-  late final AppSettings _settings = widget.settings ?? AppSettings(widget.store);
+  late final BrowserController _browser =
+      widget.controller ?? BrowserController();
+  late final AppSettings _settings =
+      widget.settings ?? AppSettings(widget.store);
   late final PopupPolicy _policy = PopupPolicy(widget.store);
   late final Safety _safety = widget.safety ?? Safety(null);
-  late final ShieldsController _shields = ShieldsController(_browser, _store, _settings);
-  late final DownloadsController _downloads = DownloadsController(_browser, _safety, _settings)
-    ..onReady = _onDownloadReady;
+  late final ShieldsController _shields = ShieldsController(
+    _browser,
+    _store,
+    _settings,
+  );
+  late final DownloadsController _downloads = DownloadsController(
+    _browser,
+    _safety,
+    _settings,
+  )..onReady = _onDownloadReady;
 
   /// Pages blocked by the safety lists, per tab, until the user moves on.
   final Map<int, ({String url, Verdict verdict})> _blocked = {};
@@ -105,8 +114,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
   int _silentlyBlocked = 0;
   Timer? _chipTimer;
   bool _openingTab = false;
-  late final SelfTestRun _selfTest = SelfTestRun(_browser, appChecks: _appChecks)
-    ..addListener(_onSelfTest);
+  late final SelfTestRun _selfTest = SelfTestRun(
+    _browser,
+    appChecks: _appChecks,
+  )..addListener(_onSelfTest);
 
   Store? get _store => widget.store;
 
@@ -114,7 +125,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
   bool get _builtInKeyboard =>
       _settings.builtInKeyboard && !_physicalKeyboard && widget.vault != null;
   bool get _showKeyboard =>
-      _builtInKeyboard && (_addressFocus.hasFocus || (_browser.active?.keyboard ?? false));
+      _builtInKeyboard &&
+      (_addressFocus.hasFocus || (_browser.active?.keyboard ?? false));
 
   @override
   void initState() {
@@ -149,7 +161,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   Future<void> _syncKeyboard() async {
     try {
-      _physicalKeyboard = await _browser.setBuiltInKeyboard(_settings.builtInKeyboard);
+      _physicalKeyboard = await _browser.setBuiltInKeyboard(
+        _settings.builtInKeyboard,
+      );
     } on Object {
       _physicalKeyboard = false;
     }
@@ -181,7 +195,12 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
     return [
       for (final l in v.find(origin))
-        {'id': l.id, 'origin': l.origin, 'username': l.username, 'password': l.password},
+        {
+          'id': l.id,
+          'origin': l.origin,
+          'username': l.username,
+          'password': l.password,
+        },
     ];
   }
 
@@ -190,12 +209,17 @@ class _BrowserScreenState extends State<BrowserScreen> {
     final v = widget.vault;
     if (v == null || v.find(origin).isNotEmpty) return;
     final last = _unlockOffered;
-    if (last != null && DateTime.now().difference(last) < const Duration(seconds: 30)) return;
+    if (last != null &&
+        DateTime.now().difference(last) < const Duration(seconds: 30)) {
+      return;
+    }
     _unlockOffered = DateTime.now();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: const Text('The vault is locked. Unlock it to fill saved logins.'),
+        content: const Text(
+          'The vault is locked. Unlock it to fill saved logins.',
+        ),
         action: SnackBarAction(
           label: 'Unlock',
           onPressed: () async {
@@ -206,7 +230,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
     );
   }
 
-  Future<String?> _loginSelect(int tab, List<Map<String, dynamic>> options) async {
+  Future<String?> _loginSelect(
+    int tab,
+    List<Map<String, dynamic>> options,
+  ) async {
     if (!mounted || options.isEmpty) return null;
     return showModalBottomSheet<String>(
       context: context,
@@ -235,7 +262,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
   void _loginSave(int tabId, Map<String, dynamic> login) {
     final v = widget.vault;
     final tab = _browser.tab(tabId);
-    if (v == null || tab == null || tab.private || !_settings.offerSavePasswords || !mounted) {
+    if (v == null ||
+        tab == null ||
+        tab.private ||
+        !_settings.offerSavePasswords ||
+        !mounted) {
       return;
     }
     final origin = login['origin'] as String? ?? tab.url;
@@ -245,23 +276,32 @@ class _BrowserScreenState extends State<BrowserScreen> {
     final password = login['password'] as String? ?? '';
     if (password.isEmpty) return;
     if (v.unlocked) {
-      final same = v.find(origin).where((l) => l.username == username).firstOrNull;
+      final same = v
+          .find(origin)
+          .where((l) => l.username == username)
+          .firstOrNull;
       if (same?.password == password) return; // already saved
     }
     final host = Uri.tryParse(origin)?.host ?? origin;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         duration: const Duration(seconds: 12),
-        content: Text('Save the password for ${username.isEmpty ? host : '$username on $host'}?'),
+        content: Text(
+          'Save the password for ${username.isEmpty ? host : '$username on $host'}?',
+        ),
         action: SnackBarAction(
           label: 'Save',
           onPressed: () async {
             if (!v.exists) {
-              await Navigator.of(context)
-                  .push(MaterialPageRoute<void>(builder: (_) => VaultScreen(vault: v)));
+              await Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => VaultScreen(vault: v)),
+              );
             }
             if (!mounted || !await unlockVault(context, v)) return;
-            final same = v.find(origin).where((l) => l.username == username).firstOrNull;
+            final same = v
+                .find(origin)
+                .where((l) => l.username == username)
+                .firstOrNull;
             if (same != null) {
               v.update(
                 same.id,
@@ -274,8 +314,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
               v.add(origin: origin, username: username, password: password);
             }
             if (mounted) {
-              ScaffoldMessenger.of(context)
-                  .showSnackBar(const SnackBar(content: Text('Saved in the vault')));
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Saved in the vault')),
+              );
             }
           },
         ),
@@ -318,12 +359,14 @@ class _BrowserScreenState extends State<BrowserScreen> {
       _policy.forget(url);
       await _shields.forget(url);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$host forgotten')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$host forgotten')));
       }
       await _browser.reload();
     } on Object catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not forget: $e')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Could not forget: $e')));
       }
     }
   }
@@ -357,13 +400,21 @@ class _BrowserScreenState extends State<BrowserScreen> {
                   value: vault,
                   onChanged: (v) => set(() => vault = v ?? false),
                   title: const Text('Also delete the password vault'),
-                  subtitle: const Text('Cannot be undone. Export it first if you need it.'),
+                  subtitle: const Text(
+                    'Cannot be undone. Export it first if you need it.',
+                  ),
                 ),
             ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Burn')),
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Burn'),
+            ),
           ],
         ),
       ),
@@ -392,7 +443,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
     _policy.clear();
     await step('shields', _shields.clearAll);
     await step('downloads', _downloads.clearAll);
-    await step('clipboard', () => Clipboard.setData(const ClipboardData(text: '')));
+    await step(
+      'clipboard',
+      () => Clipboard.setData(const ClipboardData(text: '')),
+    );
     _blocked.clear();
     _silentlyBlocked = 0;
     await _ensureTab();
@@ -400,7 +454,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          problems.isEmpty ? 'Everything burned.' : 'Burned, with problems: ${problems.join('; ')}',
+          problems.isEmpty
+              ? 'Everything burned.'
+              : 'Burned, with problems: ${problems.join('; ')}',
         ),
       ),
     );
@@ -412,7 +468,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => DownloadsSheet(downloads: _downloads, virusTotalOn: _settings.virusTotal),
+      builder: (_) => DownloadsSheet(
+        downloads: _downloads,
+        virusTotalOn: _settings.virusTotal,
+      ),
     );
   }
 
@@ -441,11 +500,20 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   void _recordVisit(TabState t) {
     final store = _store;
-    if (store == null || t.private || _selfTest.running || !_settings.saveHistory) return;
+    if (store == null ||
+        t.private ||
+        _selfTest.running ||
+        !_settings.saveHistory) {
+      return;
+    }
     final uri = Uri.tryParse(t.url);
     if (uri == null || !(uri.scheme == 'https' || uri.scheme == 'http')) return;
     try {
-      store.visit(t.url, t.title, query: _settings.saveQueries ? t.query : null);
+      store.visit(
+        t.url,
+        t.title,
+        query: _settings.saveQueries ? t.query : null,
+      );
     } on Object {
       // History is best effort; browsing goes on.
     }
@@ -476,7 +544,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
         });
         // Ignored chips count as Deny.
         _chipTimer?.cancel();
-        _chipTimer = Timer(const Duration(seconds: 8), () => _choose(PopupChoice.deny));
+        _chipTimer = Timer(
+          const Duration(seconds: 8),
+          () => _choose(PopupChoice.deny),
+        );
     }
   }
 
@@ -490,21 +561,28 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   /// Self-test checks for the app's own storage and settings.
   List<SelfTestResult> _appChecks() {
-    SelfTestResult r(String id, String name, bool ok, String detail, {bool info = false}) =>
-        SelfTestResult(
-          'App storage',
-          id,
-          name,
-          info ? TestStatus.info : (ok ? TestStatus.pass : TestStatus.fail),
-          detail,
-        );
+    SelfTestResult r(
+      String id,
+      String name,
+      bool ok,
+      String detail, {
+      bool info = false,
+    }) => SelfTestResult(
+      'App storage',
+      id,
+      name,
+      info ? TestStatus.info : (ok ? TestStatus.pass : TestStatus.fail),
+      detail,
+    );
     final store = _store;
     final out = <SelfTestResult>[
       r(
         'store_open',
         'Encrypted store opened',
         store != null,
-        store != null ? 'key from Android Keystore' : 'not available: nothing is saved',
+        store != null
+            ? 'key from Android Keystore'
+            : 'not available: nothing is saved',
       ),
     ];
     if (store != null) {
@@ -515,7 +593,12 @@ class _BrowserScreenState extends State<BrowserScreen> {
         final back = store.settings()[k];
         store.setSetting(k, null);
         out.add(
-          r('store_rw', 'Store write and read back', back == v, back == v ? 'ok' : 'got $back'),
+          r(
+            'store_rw',
+            'Store write and read back',
+            back == v,
+            back == v ? 'ok' : 'got $back',
+          ),
         );
       } on Object catch (e) {
         out.add(r('store_rw', 'Store write and read back', false, '$e'));
@@ -537,7 +620,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
         'Safety lists',
         'lists_loaded',
         'Phishing and malware lists loaded',
-        _safety.available && _safety.total > 0 ? TestStatus.pass : TestStatus.fail,
+        _safety.available && _safety.total > 0
+            ? TestStatus.pass
+            : TestStatus.fail,
         !_safety.available
             ? 'lists not available'
             : '${c['phishing_hosts'] ?? 0} phishing domains, ${c['malware_urls'] ?? 0} malware URLs, '
@@ -549,7 +634,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
     final vault = widget.vault;
     if (vault != null) {
       try {
-        final t = Map<String, dynamic>.from(NativeCore.load().call('vault.selftest') as Map);
+        final t = Map<String, dynamic>.from(
+          NativeCore.load().call('vault.selftest') as Map,
+        );
         for (final k in [
           'encrypted',
           'round_trip',
@@ -578,7 +665,13 @@ class _BrowserScreenState extends State<BrowserScreen> {
         );
       } on Object catch (e) {
         out.add(
-          SelfTestResult('Vault', 'vault_selftest', 'Vault crypto checks', TestStatus.fail, '$e'),
+          SelfTestResult(
+            'Vault',
+            'vault_selftest',
+            'Vault crypto checks',
+            TestStatus.fail,
+            '$e',
+          ),
         );
       }
       out.add(
@@ -626,7 +719,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
         'sites_off',
         'Sites with shields off',
         TestStatus.info,
-        sh.sitesWithShieldsOff.isEmpty ? 'none' : sh.sitesWithShieldsOff.join(', '),
+        sh.sitesWithShieldsOff.isEmpty
+            ? 'none'
+            : sh.sitesWithShieldsOff.join(', '),
       ),
     );
     out.add(
@@ -648,7 +743,13 @@ class _BrowserScreenState extends State<BrowserScreen> {
       ),
     );
     out.add(
-      r('popup_rules', 'Remembered popup rules', true, '${_policy.rules.length}', info: true),
+      r(
+        'popup_rules',
+        'Remembered popup rules',
+        true,
+        '${_policy.rules.length}',
+        info: true,
+      ),
     );
     final tabs = _browser.tabs;
     out.add(
@@ -671,7 +772,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => SelfTestSheet(run: _selfTest, onOpen: _browser.load, onRerun: _runSelfTest),
+      builder: (_) => SelfTestSheet(
+        run: _selfTest,
+        onOpen: _browser.load,
+        onRerun: _runSelfTest,
+      ),
     );
   }
 
@@ -708,7 +813,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
     final t = _browser.active;
     if (t == null || _store == null) return null;
     try {
-      return _store!.bookmarks().where((b) => b.url == t.url && b.query == t.query).firstOrNull;
+      return _store!
+          .bookmarks()
+          .where((b) => b.url == t.url && b.query == t.query)
+          .firstOrNull;
     } on Object {
       return null;
     }
@@ -723,13 +831,20 @@ class _BrowserScreenState extends State<BrowserScreen> {
       if (existing != null) {
         store.removeBookmark(existing.id);
       } else {
-        store.addBookmark(t.url, t.query != null ? 'Search: ${t.query}' : t.title, query: t.query);
+        store.addBookmark(
+          t.url,
+          t.query != null ? 'Search: ${t.query}' : t.title,
+          query: t.query,
+        );
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(existing != null ? 'Bookmark removed' : 'Bookmarked')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(existing != null ? 'Bookmark removed' : 'Bookmarked'),
+        ),
+      );
     } on Object catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Bookmark failed: $e')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Bookmark failed: $e')));
     }
     setState(() {});
   }
@@ -773,6 +888,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
             lock: widget.lock,
             onDarkChanged: _shields.pushDark,
             onKeyboardChanged: _syncKeyboard,
+            onSelfTest: _selfTest.running ? null : _runSelfTest,
           ),
         );
       case _Menu.selfTest:
@@ -835,14 +951,19 @@ class _BrowserScreenState extends State<BrowserScreen> {
               Theme(
                 data: privateTheme,
                 child: Builder(
-                  builder: (c) =>
-                      ColoredBox(color: Theme.of(c).colorScheme.surface, child: toolbar),
+                  builder: (c) => ColoredBox(
+                    color: Theme.of(c).colorScheme.surface,
+                    child: toolbar,
+                  ),
                 ),
               )
             else
               toolbar,
             if (_browser.loading)
-              LinearProgressIndicator(value: _browser.progress / 100, minHeight: 2),
+              LinearProgressIndicator(
+                value: _browser.progress / 100,
+                minHeight: 2,
+              ),
             Expanded(
               child: Stack(
                 children: [
@@ -852,7 +973,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
                       child: _SafetyWarning(
                         url: blocked.url,
                         verdict: blocked.verdict,
-                        onBack: () => setState(() => _blocked.remove(_browser.active?.id)),
+                        onBack: () => setState(
+                          () => _blocked.remove(_browser.active?.id),
+                        ),
                         onContinue: () {
                           final host = Uri.tryParse(blocked.url)?.host ?? '';
                           _safety.allowHost(host);
@@ -866,7 +989,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
                       top: 8,
                       right: 8,
                       child: PopupChip(
-                        openerHost: Uri.tryParse(pending.opener)?.host ?? pending.opener,
+                        openerHost:
+                            Uri.tryParse(pending.opener)?.host ??
+                            pending.opener,
                         targetHost: Uri.tryParse(pending.target)?.host ?? '',
                         count: _pendingCount,
                         onChoice: _choose,
@@ -948,12 +1073,22 @@ class _Toolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    PopupMenuItem<_Menu> item(_Menu v, IconData icon, String label, {bool enabled = true}) =>
-        PopupMenuItem(
-          value: v,
-          enabled: enabled,
-          child: Row(children: [Icon(icon, size: 20), const SizedBox(width: 12), Text(label)]),
-        );
+    PopupMenuItem<_Menu> item(
+      _Menu v,
+      IconData icon,
+      String label, {
+      bool enabled = true,
+    }) => PopupMenuItem(
+      value: v,
+      enabled: enabled,
+      child: Row(
+        children: [
+          Icon(icon, size: 20),
+          const SizedBox(width: 12),
+          Text(label),
+        ],
+      ),
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
       child: Row(
@@ -967,7 +1102,9 @@ class _Toolbar extends StatelessWidget {
             child: TextField(
               controller: address,
               focusNode: focus,
-              keyboardType: builtInKeyboard ? TextInputType.none : TextInputType.url,
+              keyboardType: builtInKeyboard
+                  ? TextInputType.none
+                  : TextInputType.url,
               textInputAction: TextInputAction.go,
               autocorrect: false,
               enableSuggestions: false,
@@ -988,7 +1125,9 @@ class _Toolbar extends StatelessWidget {
                     isLabelVisible: blockedCount > 0,
                     label: Text(blockedCount > 999 ? '999+' : '$blockedCount'),
                     child: Icon(
-                      private ? Icons.visibility_off_outlined : Icons.shield_outlined,
+                      private
+                          ? Icons.visibility_off_outlined
+                          : Icons.shield_outlined,
                       size: 20,
                     ),
                   ),
@@ -1008,12 +1147,18 @@ class _Toolbar extends StatelessWidget {
               constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                border: Border.all(color: Theme.of(context).colorScheme.onSurface, width: 1.6),
+                border: Border.all(
+                  color: Theme.of(context).colorScheme.onSurface,
+                  width: 1.6,
+                ),
                 borderRadius: BorderRadius.circular(5),
               ),
               child: Text(
                 tabCount > 99 ? '∞' : '$tabCount',
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ),
@@ -1021,7 +1166,12 @@ class _Toolbar extends StatelessWidget {
             tooltip: 'Menu',
             onSelected: onMenu,
             itemBuilder: (_) => [
-              item(_Menu.forward, Icons.arrow_forward, 'Forward', enabled: browser.canGoForward),
+              item(
+                _Menu.forward,
+                Icons.arrow_forward,
+                'Forward',
+                enabled: browser.canGoForward,
+              ),
               item(
                 _Menu.reload,
                 browser.loading ? Icons.close : Icons.refresh,
@@ -1029,7 +1179,11 @@ class _Toolbar extends StatelessWidget {
               ),
               const PopupMenuDivider(),
               item(_Menu.newTab, Icons.add, 'New tab'),
-              item(_Menu.newPrivate, Icons.visibility_off_outlined, 'New private tab'),
+              item(
+                _Menu.newPrivate,
+                Icons.visibility_off_outlined,
+                'New private tab',
+              ),
               const PopupMenuDivider(),
               item(
                 _Menu.bookmark,
@@ -1040,20 +1194,31 @@ class _Toolbar extends StatelessWidget {
               item(_Menu.bookmarks, Icons.bookmarks_outlined, 'Bookmarks'),
               item(_Menu.history, Icons.history, 'History'),
               item(_Menu.downloads, Icons.download_outlined, 'Downloads'),
-              item(_Menu.passwords, Icons.key_outlined, 'Passwords', enabled: hasVault),
+              item(
+                _Menu.passwords,
+                Icons.key_outlined,
+                'Passwords',
+                enabled: hasVault,
+              ),
               CheckedPopupMenuItem(
                 value: _Menu.darkMode,
                 checked: darkPages,
                 child: const Text('Dark mode for sites'),
               ),
-              item(_Menu.burn, Icons.local_fire_department_outlined, 'Burn everything'),
+              item(
+                _Menu.burn,
+                Icons.local_fire_department_outlined,
+                'Burn everything',
+              ),
               item(_Menu.settings, Icons.settings_outlined, 'Settings'),
               if (kDevBuild) ...[
                 const PopupMenuDivider(),
                 item(
                   _Menu.selfTest,
                   Icons.science_outlined,
-                  selfTestRunning ? 'Self-test running…' : 'Run privacy self-test',
+                  selfTestRunning
+                      ? 'Self-test running…'
+                      : 'Run privacy self-test',
                   enabled: !selfTestRunning,
                 ),
               ],
@@ -1090,7 +1255,11 @@ class _SafetyWarning extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(Icons.gpp_bad_outlined, size: 56, color: scheme.onErrorContainer),
+              Icon(
+                Icons.gpp_bad_outlined,
+                size: 56,
+                color: scheme.onErrorContainer,
+              ),
               const SizedBox(height: 16),
               Text(
                 phishing ? 'Deceptive site ahead' : 'This site spreads malware',
@@ -1121,9 +1290,15 @@ class _SafetyWarning extends StatelessWidget {
               const SizedBox(height: 24),
               Row(
                 children: [
-                  FilledButton(onPressed: onBack, child: const Text('Go back to safety')),
+                  FilledButton(
+                    onPressed: onBack,
+                    child: const Text('Go back to safety'),
+                  ),
                   const SizedBox(width: 12),
-                  TextButton(onPressed: onContinue, child: const Text('Continue anyway')),
+                  TextButton(
+                    onPressed: onContinue,
+                    child: const Text('Continue anyway'),
+                  ),
                 ],
               ),
             ],

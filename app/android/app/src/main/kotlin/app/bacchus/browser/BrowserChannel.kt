@@ -20,7 +20,6 @@ import org.mozilla.geckoview.GeckoSession.PromptDelegate.PromptResponse
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.GeckoWebExecutor
-import org.mozilla.geckoview.SessionTextInput
 import android.content.res.Configuration
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
@@ -141,8 +140,8 @@ class BrowserChannel(
         // Text input: with the built-in keyboard, the system keyboard is never
         // asked to show; Flutter draws the Rust keyboard and sends text back
         // through an InputConnection, like an IME would.
-        val systemInput: SessionTextInput.Delegate? = s.textInput.delegate
-        s.textInput.delegate = object : SessionTextInput.Delegate {
+        val systemInput: GeckoSession.TextInputDelegate? = s.textInput.getDelegate()
+        s.textInput.setDelegate(object : GeckoSession.TextInputDelegate {
             override fun restartInput(session: GeckoSession, reason: Int) {
                 tab.input = null
                 systemInput?.restartInput(session, reason)
@@ -178,7 +177,7 @@ class BrowserChannel(
             override fun updateCursorAnchorInfo(session: GeckoSession, info: android.view.inputmethod.CursorAnchorInfo) {
                 systemInput?.updateCursorAnchorInfo(session, info)
             }
-        }
+        })
         s.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
                 tab.url = url
@@ -444,6 +443,8 @@ class BrowserChannel(
                     "abi" to (Build.SUPPORTED_ABIS.firstOrNull() ?: ""),
                     "gecko" to org.mozilla.geckoview.BuildConfig.MOZ_APP_VERSION,
                     "app" to BuildConfig.VERSION_NAME,
+                    "dark_connected" to dark.connected,
+                    "dark_error" to (dark.error ?: ""),
                 ),
             )
             else -> result.notImplemented()

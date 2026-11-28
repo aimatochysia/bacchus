@@ -42,8 +42,14 @@ class ShieldsSheet extends StatelessWidget {
             padding: const EdgeInsets.only(bottom: 12),
             children: [
               ListTile(
-                leading: Icon(on ? Icons.shield : Icons.shield_outlined, size: 32),
-                title: Text(web ? host : 'Shields', style: Theme.of(context).textTheme.titleMedium),
+                leading: Icon(
+                  on ? Icons.shield : Icons.shield_outlined,
+                  size: 32,
+                ),
+                title: Text(
+                  web ? host : 'Shields',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
                 subtitle: Text(
                   web
                       ? '${tab?.blocked ?? 0} ads and trackers blocked on this page'
@@ -55,7 +61,11 @@ class ShieldsSheet extends StatelessWidget {
                 SwitchListTile(
                   secondary: const Icon(Icons.block),
                   title: const Text('Block ads and trackers'),
-                  subtitle: Text(on ? 'On for this site' : 'Off for this site. Reload to apply.'),
+                  subtitle: Text(
+                    on
+                        ? 'On for this site'
+                        : 'Off for this site. Reload to apply.',
+                  ),
                   value: on,
                   onChanged: (v) async {
                     await shields.setShields(url, v);
@@ -102,7 +112,9 @@ class ShieldsSheet extends StatelessWidget {
               ListTile(
                 leading: const Icon(Icons.filter_list),
                 title: Text(
-                  shields.ready ? '${shields.rules} filter rules' : 'Blocking engine starting…',
+                  shields.ready
+                      ? '${shields.rules} filter rules'
+                      : 'Blocking engine starting…',
                 ),
                 subtitle: Text(
                   [

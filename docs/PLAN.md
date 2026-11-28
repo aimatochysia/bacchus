@@ -576,7 +576,14 @@ Mozilla GeckoView" in About is fine.
 
 ## 7. Milestones
 
-**M0 — Spikes (de-risk before building)**
+**Status (2026-11-28): M0–M5 are built.** Adblock runs as adblock-rust WebAssembly in a
+built-in extension (Q3: about 136k rules, about 9 µs per request check). The browser
+screen stays in Flutter with a hybrid-composition GeckoView (Q2). Still to confirm on a
+real phone with the privacy self-test: scrolling, autofill, the built-in keyboard,
+fingerprint unlock. F-Droid's main repository needs GeckoView built from source, so the
+first store target is IzzyOnDroid (docs/RELEASING.md).
+
+**M0 — Spikes (de-risk before building)** ✓
 - Flutter + GeckoView platform view: scroll FPS, keyboard/IME, dynamic toolbar,
   fullscreen video. Decide Flutter vs native browser screen (Q2).
 - adblock-rust as WASM in an extension vs native via messaging; measure page-load
@@ -585,7 +592,7 @@ Mozilla GeckoView" in About is fine.
 - Keyboard: inject text into GeckoView from an in-app keyboard (section 3.9).
 - Output: a short decision note appended to this plan.
 
-**M1 — Minimal private browser**
+**M1 — Minimal private browser** ✓
 - Single GeckoRuntime with hardened prefs, telemetry off.
 - Tabs (normal + private), URL bar, Startpage search via POST, back/forward/reload,
   downloads.
@@ -594,7 +601,7 @@ Mozilla GeckoView" in About is fine.
 - Settings screen skeleton, `sitesettings` store.
 - CI: build APK, Rust + Flutter tests, tracker/dependency check.
 
-**M2 — Shields**
+**M2 — Shields** ✓
 - ETP strict + HTTPS-Only + GPC wired to settings.
 - adblock-rust network + cosmetic blocking, filter-list updater.
 - Cookie banner auto-reject + cookie-notice lists; query stripping, referrer trimming,
@@ -603,7 +610,7 @@ Mozilla GeckoView" in About is fine.
 - Shields panel with blocked counts and per-site toggle.
 - Strict popup blocker with the top-right chip and per-site memory.
 
-**M3 — Password vault**
+**M3 — Password vault** ✓
 - Rust vault crate with tests (KDF, encrypt/decrypt round-trip, tamper detection,
   password change, wrong password).
 - Setup / unlock / biometric unlock, auto-lock.
@@ -611,11 +618,11 @@ Mozilla GeckoView" in About is fine.
 - Save and fill via `Autocomplete.StorageDelegate`.
 - Vault UI, generator, encrypted export/import, CSV import/export.
 
-**M4 — Dark mode and burn**
+**M4 — Dark mode and burn** ✓
 - `bacchus-dark` extension with global and per-site toggles and theme sliders.
 - Burn button, burn on exit, forget this site.
 
-**M5 — Release**
+**M5 — Release** ✓
 - Polish, onboarding (3 screens: what Bacchus blocks, set up vault, pick search engine).
 - `PRIVACY.md`, `THIRD_PARTY_LICENSES.md`, About → Licenses.
 - Signed release build, reproducible-build check, F-Droid metadata, GitHub Releases.

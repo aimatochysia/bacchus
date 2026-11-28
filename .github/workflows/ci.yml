@@ -67,6 +67,8 @@ jobs:
         run: |
           rustup target add wasm32-unknown-unknown
           tool/build_shields.sh
+      - name: License lists up to date
+        run: python3 tool/third_party.py --check
       - name: Build Rust core for the host (Dart FFI tests)
         working-directory: core
         run: cargo build --release -p bacchus-core

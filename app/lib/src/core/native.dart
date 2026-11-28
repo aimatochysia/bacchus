@@ -42,9 +42,14 @@ class NativeCore {
   /// Like [call], on a background isolate: for slow calls (Argon2 when
   /// unlocking the vault) so the UI keeps running. The core's state is
   /// process-wide, so both see the same vault and store.
-  Future<Object?> callAsync(String method, [Map<String, Object?> args = const {}]) {
+  Future<Object?> callAsync(
+    String method, [
+    Map<String, Object?> args = const {},
+  ]) {
     final path = _path;
-    return Isolate.run(() => NativeCore._(DynamicLibrary.open(path), path).call(method, args));
+    return Isolate.run(
+      () => NativeCore._(DynamicLibrary.open(path), path).call(method, args),
+    );
   }
 
   /// Calls [method] with JSON-encodable [args]; returns the decoded `ok` value
@@ -57,7 +62,9 @@ class NativeCore {
       final text = out.toDartString();
       _free(out);
       final decoded = jsonDecode(text) as Map<String, dynamic>;
-      if (decoded.containsKey('err')) throw CoreError(method, '${decoded['err']}');
+      if (decoded.containsKey('err')) {
+        throw CoreError(method, '${decoded['err']}');
+      }
       return decoded['ok'];
     } finally {
       calloc.free(m);

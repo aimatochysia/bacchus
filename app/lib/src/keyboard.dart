@@ -87,7 +87,9 @@ class _RustKeyboardState extends State<RustKeyboard> {
         child: Padding(
           padding: const EdgeInsets.all(3),
           child: Material(
-            color: special ? scheme.secondaryContainer : scheme.surfaceContainerHighest,
+            color: special
+                ? scheme.secondaryContainer
+                : scheme.surfaceContainerHighest,
             borderRadius: BorderRadius.circular(6),
             child: InkWell(
               borderRadius: BorderRadius.circular(6),
@@ -111,11 +113,18 @@ class _RustKeyboardState extends State<RustKeyboard> {
               Row(
                 children: [
                   const SizedBox(width: 8),
-                  Icon(Icons.shield_outlined, size: 14, color: scheme.onSurfaceVariant),
+                  Icon(
+                    Icons.shield_outlined,
+                    size: 14,
+                    color: scheme.onSurfaceVariant,
+                  ),
                   const SizedBox(width: 4),
                   Text(
                     'Bacchus keyboard',
-                    style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
                   const Spacer(),
                   IconButton(
@@ -142,7 +151,11 @@ class _RustKeyboardState extends State<RustKeyboard> {
 }
 
 /// Inserts/deletes in a Flutter text field the way a keyboard would.
-void editController(TextEditingController c, {String? insert, bool delete = false}) {
+void editController(
+  TextEditingController c, {
+  String? insert,
+  bool delete = false,
+}) {
   final t = c.text;
   var sel = c.selection;
   if (!sel.isValid) sel = TextSelection.collapsed(offset: t.length);

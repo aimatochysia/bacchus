@@ -25,8 +25,16 @@ void main() {
     await v.create('correct horse battery');
     expect((v.exists, v.unlocked), (true, true));
 
-    final id = v.add(origin: 'https://www.example.com/login', username: 'me', password: 'pw1');
-    expect(v.list().single.password, isNull, reason: 'list never returns passwords');
+    final id = v.add(
+      origin: 'https://www.example.com/login',
+      username: 'me',
+      password: 'pw1',
+    );
+    expect(
+      v.list().single.password,
+      isNull,
+      reason: 'list never returns passwords',
+    );
     expect(v.get(id).password, 'pw1');
     expect(v.find('https://www.example.com').single.username, 'me');
     expect(v.find('https://other.example'), isEmpty);
@@ -54,7 +62,10 @@ void main() {
     expect(v.generate(length: 30).length, 30);
     final t = Map<String, dynamic>.from(core.call('vault.selftest') as Map);
     expect(
-      t['encrypted'] && t['round_trip'] && t['wrong_password_rejected'] && t['tamper_rejected'],
+      t['encrypted'] &&
+          t['round_trip'] &&
+          t['wrong_password_rejected'] &&
+          t['tamper_rejected'],
       isTrue,
     );
 
@@ -83,11 +94,14 @@ void main() {
 
   test('keyboard through FFI', () {
     final core = NativeCore.load(path: lib.absolute.path);
-    final l = Map<String, dynamic>.from(core.call('keyboard.reset', {'mode': 'text'}) as Map);
+    final l = Map<String, dynamic>.from(
+      core.call('keyboard.reset', {'mode': 'text'}) as Map,
+    );
     final rows = (l['rows'] as List).cast<List>();
     expect(rows.first.first['label'], 'Q', reason: 'starts capitalized');
     Map<String, dynamic> press(int r, int c) => Map<String, dynamic>.from(
-      (core.call('keyboard.press', {'row': r, 'col': c}) as Map)['result'] as Map,
+      (core.call('keyboard.press', {'row': r, 'col': c}) as Map)['result']
+          as Map,
     );
     expect(press(0, 0), {'action': 'insert', 'text': 'Q'});
     // Shift is the first key of the third row; the next letter is uppercase.
@@ -96,6 +110,9 @@ void main() {
     expect(press(0, 1), {'action': 'insert', 'text': 'W'});
     expect(press(0, 1), {'action': 'insert', 'text': 'w'});
     expect(press(2, rows[2].length - 1)['action'], 'delete');
-    expect(() => core.call('keyboard.press', {'row': 99, 'col': 0}), throwsA(isA<CoreError>()));
+    expect(
+      () => core.call('keyboard.press', {'row': 99, 'col': 0}),
+      throwsA(isA<CoreError>()),
+    );
   }, skip: skip);
 }

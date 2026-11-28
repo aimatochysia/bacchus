@@ -12,12 +12,18 @@ String formatBytes(int b) {
   if (b < 0) return '?';
   if (b < 1024) return '$b B';
   if (b < 1024 * 1024) return '${(b / 1024).toStringAsFixed(1)} KB';
-  if (b < 1024 * 1024 * 1024) return '${(b / 1024 / 1024).toStringAsFixed(1)} MB';
+  if (b < 1024 * 1024 * 1024) {
+    return '${(b / 1024 / 1024).toStringAsFixed(1)} MB';
+  }
   return '${(b / 1024 / 1024 / 1024).toStringAsFixed(2)} GB';
 }
 
 class DownloadsSheet extends StatelessWidget {
-  const DownloadsSheet({super.key, required this.downloads, required this.virusTotalOn});
+  const DownloadsSheet({
+    super.key,
+    required this.downloads,
+    required this.virusTotalOn,
+  });
   final DownloadsController downloads;
   final bool virusTotalOn;
 
@@ -26,10 +32,14 @@ class DownloadsSheet extends StatelessWidget {
     return ListenableBuilder(
       listenable: downloads,
       builder: (context, _) {
-        final items = downloads.items.where((d) => d.state != DownloadState.discarded).toList();
+        final items = downloads.items
+            .where((d) => d.state != DownloadState.discarded)
+            .toList();
         return SafeArea(
           child: ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.85),
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+            ),
             child: ListView(
               shrinkWrap: true,
               padding: const EdgeInsets.only(bottom: 12),
@@ -39,7 +49,10 @@ class DownloadsSheet extends StatelessWidget {
                   child: Row(
                     children: [
                       Expanded(
-                        child: Text('Downloads', style: Theme.of(context).textTheme.titleMedium),
+                        child: Text(
+                          'Downloads',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
                       ),
                       TextButton(
                         onPressed: downloads.clearFinished,
@@ -57,7 +70,11 @@ class DownloadsSheet extends StatelessWidget {
                     ),
                   ),
                 for (final d in items)
-                  _DownloadCard(d: d, downloads: downloads, virusTotalOn: virusTotalOn),
+                  _DownloadCard(
+                    d: d,
+                    downloads: downloads,
+                    virusTotalOn: virusTotalOn,
+                  ),
               ],
             ),
           ),
@@ -68,7 +85,11 @@ class DownloadsSheet extends StatelessWidget {
 }
 
 class _DownloadCard extends StatelessWidget {
-  const _DownloadCard({required this.d, required this.downloads, required this.virusTotalOn});
+  const _DownloadCard({
+    required this.d,
+    required this.downloads,
+    required this.virusTotalOn,
+  });
   final Download d;
   final DownloadsController downloads;
   final bool virusTotalOn;
@@ -91,7 +112,8 @@ class _DownloadCard extends StatelessWidget {
       ),
     );
     final status = switch (d.state) {
-      DownloadState.downloading => '${formatBytes(d.bytes)} of ${formatBytes(d.size)}',
+      DownloadState.downloading =>
+        '${formatBytes(d.bytes)} of ${formatBytes(d.size)}',
       DownloadState.ready => '${formatBytes(d.bytes)} · checked, not saved yet',
       DownloadState.saved => '${formatBytes(d.bytes)} · saved',
       DownloadState.failed => 'Failed: ${d.error ?? 'unknown error'}',
@@ -107,7 +129,11 @@ class _DownloadCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(d.dangerous ? Icons.dangerous_outlined : Icons.insert_drive_file_outlined),
+                Icon(
+                  d.dangerous
+                      ? Icons.dangerous_outlined
+                      : Icons.insert_drive_file_outlined,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -126,7 +152,9 @@ class _DownloadCard extends StatelessWidget {
             if (d.state == DownloadState.downloading)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
-                child: LinearProgressIndicator(value: d.size > 0 ? d.bytes / d.size : null),
+                child: LinearProgressIndicator(
+                  value: d.size > 0 ? d.bytes / d.size : null,
+                ),
               ),
             Text(Uri.tryParse(d.url)?.host ?? '', style: small),
             if (d.knownMalware)
@@ -141,33 +169,54 @@ class _DownloadCard extends StatelessWidget {
                 'The download address is on ${d.urlVerdict!.listName}.',
                 color: scheme.error,
               ),
-            for (final w in d.warnings) line(Icons.warning_amber, fileWarningText(w)),
+            for (final w in d.warnings)
+              line(Icons.warning_amber, fileWarningText(w)),
             if (d.vt != null)
               line(
                 d.vt!.bad ? Icons.dangerous : Icons.travel_explore,
                 d.vt!.summary,
                 color: d.vt!.bad ? scheme.error : null,
               ),
-            if (d.state == DownloadState.ready && !d.dangerous && d.warnings.isEmpty)
-              line(Icons.verified_outlined, 'No match in the local malware lists.'),
+            if (d.state == DownloadState.ready &&
+                !d.dangerous &&
+                d.warnings.isEmpty)
+              line(
+                Icons.verified_outlined,
+                'No match in the local malware lists.',
+              ),
             if (d.sha256 != null)
               InkWell(
                 onTap: () => Clipboard.setData(ClipboardData(text: d.sha256!)),
-                child: line(Icons.tag, 'SHA-256 ${d.sha256!.substring(0, 16)}… (tap to copy)'),
+                child: line(
+                  Icons.tag,
+                  'SHA-256 ${d.sha256!.substring(0, 16)}… (tap to copy)',
+                ),
               ),
             OverflowBar(
               alignment: MainAxisAlignment.end,
               spacing: 4,
               children: [
-                if (d.state == DownloadState.ready && virusTotalOn && d.vt == null)
+                if (d.state == DownloadState.ready &&
+                    virusTotalOn &&
+                    d.vt == null)
                   TextButton(
-                    onPressed: d.vtRunning ? null : () => downloads.checkVirusTotal(d),
-                    child: Text(d.vtRunning ? 'Checking…' : 'Check hash on VirusTotal'),
+                    onPressed: d.vtRunning
+                        ? null
+                        : () => downloads.checkVirusTotal(d),
+                    child: Text(
+                      d.vtRunning ? 'Checking…' : 'Check hash on VirusTotal',
+                    ),
                   ),
                 if (d.state == DownloadState.downloading)
-                  TextButton(onPressed: () => downloads.discard(d), child: const Text('Cancel')),
+                  TextButton(
+                    onPressed: () => downloads.discard(d),
+                    child: const Text('Cancel'),
+                  ),
                 if (d.state == DownloadState.ready) ...[
-                  TextButton(onPressed: () => downloads.discard(d), child: const Text('Delete')),
+                  TextButton(
+                    onPressed: () => downloads.discard(d),
+                    child: const Text('Delete'),
+                  ),
                   d.dangerous
                       ? TextButton(
                           onPressed: () => _confirmSave(context),
@@ -191,8 +240,9 @@ class _DownloadCard extends StatelessWidget {
       await downloads.save(d);
     } on PlatformException catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Could not save: ${e.message}')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not save: ${e.message}')));
       }
     }
   }
@@ -208,8 +258,14 @@ class _DownloadCard extends StatelessWidget {
           'or steal your data.',
         ),
         actions: [
-          FilledButton(onPressed: () => Navigator.pop(c, false), child: const Text('Don\'t save')),
-          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Save anyway')),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Don\'t save'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Save anyway'),
+          ),
         ],
       ),
     );

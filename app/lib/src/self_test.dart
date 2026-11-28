@@ -10,14 +10,20 @@ import 'package:flutter/services.dart';
 
 import 'browser_controller.dart';
 
-/// True in CI dev builds (`--dart-define=BACCHUS_DEV=true`). The self-test is
-/// only offered there.
+/// True in CI dev builds (`--dart-define=BACCHUS_DEV=true`), which also put
+/// the self-test in the main menu. Every build has it in Settings → About.
 const bool kDevBuild = bool.fromEnvironment('BACCHUS_DEV');
 
 enum TestStatus { pass, fail, info }
 
 class SelfTestResult {
-  const SelfTestResult(this.group, this.id, this.name, this.status, this.detail);
+  const SelfTestResult(
+    this.group,
+    this.id,
+    this.name,
+    this.status,
+    this.detail,
+  );
   final String group;
   final String id;
   final String name;
@@ -28,7 +34,10 @@ class SelfTestResult {
     j['group'] as String? ?? 'Other',
     j['id'] as String? ?? '?',
     j['name'] as String? ?? '?',
-    TestStatus.values.firstWhere((s) => s.name == j['status'], orElse: () => TestStatus.info),
+    TestStatus.values.firstWhere(
+      (s) => s.name == j['status'],
+      orElse: () => TestStatus.info,
+    ),
     j['detail']?.toString() ?? '',
   );
 }
@@ -44,9 +53,13 @@ PageReport? parsePageReport(String json) {
   try {
     final m = Map<String, dynamic>.from(jsonDecode(json) as Map);
     final results = (m['results'] as List? ?? const [])
-        .map((e) => SelfTestResult.fromJson(Map<String, dynamic>.from(e as Map)))
+        .map(
+          (e) => SelfTestResult.fromJson(Map<String, dynamic>.from(e as Map)),
+        )
         .toList();
-    final log = (m['log'] as List? ?? const []).map((e) => e.toString()).toList();
+    final log = (m['log'] as List? ?? const [])
+        .map((e) => e.toString())
+        .toList();
     return PageReport(results, log);
   } on Object {
     return null;
@@ -59,7 +72,12 @@ const _nav = 'Navigation';
 /// are gone and the harmless `keep` parameter survived.
 SelfTestResult checkStripped(String arrivedUrl) {
   final q = Uri.tryParse(arrivedUrl)?.queryParameters ?? const {};
-  final leftover = ['fbclid', 'gclid', 'utm_source', 'mc_eid'].where(q.containsKey).toList();
+  final leftover = [
+    'fbclid',
+    'gclid',
+    'utm_source',
+    'mc_eid',
+  ].where(q.containsKey).toList();
   final ok = leftover.isEmpty && q['keep'] == '1';
   return SelfTestResult(
     _nav,
@@ -126,7 +144,9 @@ class SelfTestRun extends ChangeNotifier {
   int count(TestStatus s) => results.where((r) => r.status == s).length;
 
   void _log(String msg) {
-    final t = _startedAt == null ? 0 : DateTime.now().difference(_startedAt!).inMilliseconds;
+    final t = _startedAt == null
+        ? 0
+        : DateTime.now().difference(_startedAt!).inMilliseconds;
     log.add('+${t}ms $msg');
   }
 
@@ -142,6 +162,19 @@ class SelfTestRun extends ChangeNotifier {
       device = {'error': '$e'};
     }
     _log('device $device');
+    if (device.containsKey('dark_connected')) {
+      final ok = device['dark_connected'] == true;
+      final err = '${device['dark_error'] ?? ''}';
+      results.add(
+        SelfTestResult(
+          'Dark mode',
+          'dark_ext',
+          'Dark mode extension running',
+          ok ? TestStatus.pass : TestStatus.fail,
+          ok ? 'connected to the app' : (err.isEmpty ? 'not connected' : err),
+        ),
+      );
+    }
     try {
       final app = appChecks?.call() ?? const [];
       results.addAll(app);
@@ -149,7 +182,15 @@ class SelfTestRun extends ChangeNotifier {
         _log('app ${r.id} ${r.status.name} ${r.detail}');
       }
     } on Object catch (e) {
-      results.add(SelfTestResult('App', 'app_checks', 'App checks ran', TestStatus.fail, '$e'));
+      results.add(
+        SelfTestResult(
+          'App',
+          'app_checks',
+          'App checks ran',
+          TestStatus.fail,
+          '$e',
+        ),
+      );
     }
     _browser.onSelfTestReport = _onReport;
     _browser.onEvent = (e, a) {
@@ -158,7 +199,12 @@ class SelfTestRun extends ChangeNotifier {
     _browser.removeListener(_onBrowser);
     _browser.addListener(_onBrowser);
     final html = await rootBundle.loadString('assets/selftest.html');
-    final dataUrl = Uri.dataFromString(html, mimeType: 'text/html', encoding: utf8, base64: true);
+    final dataUrl = Uri.dataFromString(
+      html,
+      mimeType: 'text/html',
+      encoding: utf8,
+      base64: true,
+    );
     _enter(Stage.page);
     await _browser.load(dataUrl.toString());
   }
@@ -287,7 +333,9 @@ class SelfTestRun extends ChangeNotifier {
         group = r.group;
         b.writeln('== $group ==');
       }
-      b.writeln('[${r.status.name.toUpperCase()}] ${r.name} (${r.id}): ${r.detail}');
+      b.writeln(
+        '[${r.status.name.toUpperCase()}] ${r.name} (${r.id}): ${r.detail}',
+      );
     }
     b
       ..writeln()

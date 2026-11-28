@@ -30,7 +30,11 @@ void main() {
     var store = Store.openWith(core, path, key);
 
     store.visit('https://a.com/', 'A');
-    store.visit('https://www.startpage.com/sp/search', 'Startpage', query: 'cake');
+    store.visit(
+      'https://www.startpage.com/sp/search',
+      'Startpage',
+      query: 'cake',
+    );
     final h = store.history();
     expect(h.first.label, 'Startpage: cake');
     expect(h.map((v) => v.url), contains('https://a.com/'));
@@ -49,7 +53,10 @@ void main() {
     store = Store.openWith(core, path, key);
     expect(AppSettings(store).searchEngine, SearchEngine.mojeek);
     expect(AppSettings(store).historyDays, 7);
-    expect(PopupPolicy(store).ruleFor('https://ads.example/'), SitePopupRule.block);
+    expect(
+      PopupPolicy(store).ruleFor('https://ads.example/'),
+      SitePopupRule.block,
+    );
     s.dispose();
 
     // The file is not readable as plain text.

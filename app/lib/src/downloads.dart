@@ -15,7 +15,13 @@ enum DownloadState { downloading, ready, saved, failed, discarded }
 
 /// Result of the optional VirusTotal hash lookup.
 class VtResult {
-  VtResult(this.known, this.malicious, this.suspicious, this.engines, {this.error});
+  VtResult(
+    this.known,
+    this.malicious,
+    this.suspicious,
+    this.engines, {
+    this.error,
+  });
   final bool known;
   final int malicious;
   final int suspicious;
@@ -34,13 +40,22 @@ class VtResult {
   /// Parses a `GET /api/v3/files/{sha256}` response.
   static VtResult parse(int status, String body) {
     if (status == 404) return VtResult(false, 0, 0, 0);
-    if (status == 401) return VtResult(false, 0, 0, 0, error: 'API key rejected');
-    if (status == 429) return VtResult(false, 0, 0, 0, error: 'rate limit reached, try later');
+    if (status == 401) {
+      return VtResult(false, 0, 0, 0, error: 'API key rejected');
+    }
+    if (status == 429) {
+      return VtResult(false, 0, 0, 0, error: 'rate limit reached, try later');
+    }
     if (status != 200) return VtResult(false, 0, 0, 0, error: 'HTTP $status');
     try {
-      final stats = (jsonDecode(body) as Map)['data']['attributes']['last_analysis_stats'] as Map;
+      final stats =
+          (jsonDecode(body) as Map)['data']['attributes']['last_analysis_stats']
+              as Map;
       int n(String k) => (stats[k] as num?)?.toInt() ?? 0;
-      final engines = stats.values.whereType<num>().fold<int>(0, (a, b) => a + b.toInt());
+      final engines = stats.values.whereType<num>().fold<int>(
+        0,
+        (a, b) => a + b.toInt(),
+      );
       return VtResult(true, n('malicious'), n('suspicious'), engines);
     } on Object {
       return VtResult(false, 0, 0, 0, error: 'unreadable response');
@@ -49,7 +64,14 @@ class VtResult {
 }
 
 class Download {
-  Download(this.id, this.name, this.mime, this.url, this.size, {required this.private});
+  Download(
+    this.id,
+    this.name,
+    this.mime,
+    this.url,
+    this.size, {
+    required this.private,
+  });
   final int id;
   final String name;
   final String mime;
@@ -73,7 +95,8 @@ class Download {
   VtResult? vt;
   bool vtRunning = false;
 
-  bool get dangerous => knownMalware || urlVerdict != null || (vt?.bad ?? false);
+  bool get dangerous =>
+      knownMalware || urlVerdict != null || (vt?.bad ?? false);
 }
 
 /// Tracks downloads reported by the engine and runs the safety checks.
@@ -155,8 +178,10 @@ class DownloadsController extends ChangeNotifier {
     final path = d.path;
     if (path == null || d.state != DownloadState.ready) return false;
     final ok =
-        await const MethodChannel('bacchus/files')
-            .invokeMethod<bool>('saveFile', {'path': path, 'name': d.name, 'mime': d.mime}) ??
+        await const MethodChannel('bacchus/files').invokeMethod<bool>(
+          'saveFile',
+          {'path': path, 'name': d.name, 'mime': d.mime},
+        ) ??
         false;
     if (ok) {
       d.state = DownloadState.saved;
@@ -178,7 +203,9 @@ class DownloadsController extends ChangeNotifier {
 
   void clearFinished() {
     items.removeWhere(
-      (d) => d.state != DownloadState.downloading && d.state != DownloadState.ready,
+      (d) =>
+          d.state != DownloadState.downloading &&
+          d.state != DownloadState.ready,
     );
     notifyListeners();
   }
@@ -186,7 +213,9 @@ class DownloadsController extends ChangeNotifier {
   /// Deletes every download's cached file and forgets the list (burn).
   Future<void> clearAll() async {
     for (final d in items.where(
-      (d) => d.state == DownloadState.ready || d.state == DownloadState.downloading,
+      (d) =>
+          d.state == DownloadState.ready ||
+          d.state == DownloadState.downloading,
     )) {
       await discard(d);
     }
@@ -197,7 +226,10 @@ class DownloadsController extends ChangeNotifier {
   /// Drops cached files of private-tab downloads (when private tabs close).
   Future<void> discardPrivate() async {
     if (!items.any((d) => d.private)) return;
-    for (final d in items.where((d) => d.private && d.state == DownloadState.ready).toList()) {
+    for (final d
+        in items
+            .where((d) => d.private && d.state == DownloadState.ready)
+            .toList()) {
       await discard(d);
     }
     items.removeWhere((d) => d.private);

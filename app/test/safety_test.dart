@@ -35,7 +35,9 @@ void main() {
     final fetched = <String>[];
     final n = await safety.update((url) async {
       fetched.add(url);
-      if (url.contains('phishing')) return (status: 200, body: 'evil.example\n');
+      if (url.contains('phishing')) {
+        return (status: 200, body: 'evil.example\n');
+      }
       if (url.contains('bazaar')) return (status: 200, body: '# x\n$bad\n');
       return (status: 503, body: '');
     });
@@ -50,7 +52,8 @@ void main() {
 
     // Download events from the engine run the checks.
     const ch = MethodChannel('bacchus/browser');
-    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final calls = <String>[];
     messenger.setMockMethodCallHandler(ch, (c) async {
       calls.add(c.method);
@@ -60,11 +63,12 @@ void main() {
     final downloads = DownloadsController(browser, safety, AppSettings());
     Download? ready;
     downloads.onReady = (d) => ready = d;
-    Future<void> send(String m, Map<String, Object?> a) => messenger.handlePlatformMessage(
-      ch.name,
-      ch.codec.encodeMethodCall(MethodCall(m, a)),
-      (_) {},
-    );
+    Future<void> send(String m, Map<String, Object?> a) =>
+        messenger.handlePlatformMessage(
+          ch.name,
+          ch.codec.encodeMethodCall(MethodCall(m, a)),
+          (_) {},
+        );
     await send('onDownloadStart', {
       'id': 1,
       'tab': 1,
@@ -74,7 +78,12 @@ void main() {
       'url': 'https://dl.evil.example/i.exe',
       'size': 10,
     });
-    await send('onDownloadDone', {'id': 1, 'bytes': 10, 'sha256': bad, 'path': '/x/1.part'});
+    await send('onDownloadDone', {
+      'id': 1,
+      'bytes': 10,
+      'sha256': bad,
+      'path': '/x/1.part',
+    });
     expect(ready, isNotNull);
     expect(ready!.knownMalware, isTrue);
     expect(ready!.warnings, ['executable', 'double_extension']);
@@ -90,7 +99,10 @@ void main() {
     await messenger.handlePlatformMessage(
       ch.name,
       ch.codec.encodeMethodCall(
-        const MethodCall('checkLoad', {'tab': 1, 'value': 'https://www.evil.example/'}),
+        const MethodCall('checkLoad', {
+          'tab': 1,
+          'value': 'https://www.evil.example/',
+        }),
       ),
       (d) => answer = ch.codec.decodeEnvelope(d!),
     );
