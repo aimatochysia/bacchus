@@ -200,6 +200,24 @@ class BrowserController extends ChangeNotifier {
 
   /// Asks the dark mode extension what each page did ([onDarkStatus]).
   Future<void> darkStatus() => _channel.invokeMethod('darkStatus');
+
+  /// Switches the blocking engine ('shields' or 'ubo'). Returns the engine
+  /// now active and an error message if the switch failed.
+  Future<({String engine, String? error})> setBlockingEngine(
+    String engine,
+  ) async {
+    final m = await _channel.invokeMethod<Map>('blockingEngine', {
+      'engine': engine,
+    });
+    return (
+      engine: (m?['engine'] as String?) ?? 'shields',
+      error: m?['error'] as String?,
+    );
+  }
+
+  /// The bundled uBlock Origin's dashboard page, once it is installed.
+  Future<String?> uboDashboard() =>
+      _channel.invokeMethod<String>('uboDashboard');
   Future<void> shieldsUpdate() => _channel.invokeMethod('shieldsUpdate');
   Future<void> shieldsStatus() => _channel.invokeMethod('shieldsStatus');
 

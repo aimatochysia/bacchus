@@ -20,6 +20,7 @@ void registerLicenses([AssetBundle? bundle]) {
     yield LicenseEntryWithLineBreaks([
       'adblock-rust',
     ], 'Copyright Brave Software.\n\n$mpl');
+    yield const LicenseEntryWithLineBreaks(['uBlock Origin'], _ubo);
     yield LicenseEntryWithLineBreaks([
       'Dark Reader',
     ], await b.loadString('assets/extensions/dark/LICENSE-darkreader.txt'));
@@ -43,6 +44,14 @@ const _apache =
     'https://www.apache.org/licenses/LICENSE-2.0\n\n'
     'Unless required by applicable law or agreed to in writing, software distributed under the '
     'License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND.';
+
+const _ubo =
+    'Copyright Raymond Hill and contributors. https://github.com/gorhill/uBlock\n\n'
+    'Bacchus bundles the official uBlock Origin release unmodified, as an optional blocking '
+    'engine, and its scriptlets (generated from src/js/resources) in Bacchus Shields. Both are '
+    'licensed under the GNU General Public License v3.0. The corresponding source is at '
+    'https://github.com/gorhill/uBlock under the release tag, and the full license text is at '
+    'https://www.gnu.org/licenses/gpl-3.0.html.';
 
 const _lists =
     'Bacchus downloads these lists unmodified; each keeps its own license.\n\n'

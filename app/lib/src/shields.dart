@@ -51,6 +51,9 @@ class ShieldsController extends ChangeNotifier {
       Map<String, dynamic>.from(status['errors'] as Map? ?? const {});
   bool get updating => status['updating'] == true;
 
+  /// The active blocking engine: 'shields' or 'ubo' (uBlock Origin).
+  String get engine => status['engine'] == 'ubo' ? 'ubo' : 'shields';
+
   Future<void> _loadRfp() async {
     try {
       rfpAtStart =

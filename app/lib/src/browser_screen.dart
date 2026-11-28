@@ -190,6 +190,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
       }
     }
     _shields.push();
+    // Also turns a left-over uBlock Origin off when Shields is chosen.
+    _setBlockingEngine(_settings.blockingEngine, save: false);
     _syncKeyboard();
     _addressFocus.addListener(() {
       if (_addressFocus.hasFocus) {
@@ -437,9 +439,29 @@ class _BrowserScreenState extends State<BrowserScreen> {
         shields: _shields,
         popupsBlocked: _silentlyBlocked,
         onForgetSite: _forgetSite,
+        onOpenUbo: _openUbo,
       ),
     );
     _shields.refreshStatus().catchError((_) {});
+  }
+
+  /// Switches between Bacchus Shields and the bundled uBlock Origin. The
+  /// choice is saved only when the switch worked; returns the error if not.
+  Future<String?> _setBlockingEngine(String engine, {bool save = true}) async {
+    try {
+      final r = await _browser.setBlockingEngine(engine);
+      if (save && r.error == null) _settings.blockingEngine = r.engine;
+      await _shields.refreshStatus();
+      return r.error;
+    } on Object catch (e) {
+      return '$e';
+    }
+  }
+
+  Future<void> _openUbo() async {
+    final url = await _browser.uboDashboard();
+    if (url == null) return;
+    await _browser.newTab(url: url);
   }
 
   Future<void> _forgetSite(String url) async {
@@ -673,7 +695,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   }
 
   /// Self-test checks for the app's own storage and settings.
-  List<SelfTestResult> _appChecks() {
+  Future<List<SelfTestResult>> _appChecks() async {
     SelfTestResult r(
       String id,
       String name,
@@ -861,6 +883,32 @@ class _BrowserScreenState extends State<BrowserScreen> {
             : 'not ready: ${sh.status.isEmpty ? 'no status from the extension' : sh.status}',
       ),
     );
+    try {
+      final info = await _browser.deviceInfo();
+      final bundled = info['ubo_bundled'] == true;
+      out.add(
+        SelfTestResult(
+          'Shields',
+          'ubo_bundled',
+          'uBlock Origin engine bundled (Settings, Shields, Blocking engine)',
+          bundled ? TestStatus.pass : TestStatus.fail,
+          bundled
+              ? 'engine ${sh.engine}, uBO ${info['ubo_enabled'] == true ? 'on' : 'off'}'
+                    '${(info['ubo_error'] as String? ?? '').isEmpty ? '' : ', ${info['ubo_error']}'}'
+              : 'assets/ubo missing from this build',
+        ),
+      );
+    } on Object catch (e) {
+      out.add(
+        SelfTestResult(
+          'Shields',
+          'ubo_bundled',
+          'uBlock Origin engine bundled',
+          TestStatus.fail,
+          '$e',
+        ),
+      );
+    }
     final scriptlets = (sh.status['scriptlets'] as num?)?.toInt() ?? 0;
     out.add(
       SelfTestResult(
@@ -1047,6 +1095,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
             onDarkChanged: _shields.pushDark,
             onKeyboardChanged: _syncKeyboard,
             onSelfTest: _selfTest.running ? null : _runSelfTest,
+            onBlockingEngine: _setBlockingEngine,
           ),
         );
       case _Menu.selfTest:

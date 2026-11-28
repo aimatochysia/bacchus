@@ -19,6 +19,9 @@ const ENGINE_VERSION = browser.runtime.getManifest().version + "/2";
 let shields = null; // wasm_bindgen.Shields
 let enabled = true;
 let shieldsOff = new Set();
+// "ubo" while the bundled uBlock Origin is the blocking engine: Shields then
+// only strips tracking tags and blocks cross-site beacons.
+let engine = "shields";
 let status = { ready: false, rules: 0, updated: 0, errors: {}, source: "" };
 let port = null;
 const tabTop = new Map(); // tabId -> top-level URL
@@ -194,7 +197,7 @@ function sendStatus() {
   if (!port) return;
   try {
     port.postMessage(
-      Object.assign({ type: "status", lists: SHIELDS_LISTS.map((l) => l.name), updating, injection: injectionStats, beaconsBlocked }, status),
+      Object.assign({ type: "status", engine, lists: SHIELDS_LISTS.map((l) => l.name), updating, injection: injectionStats, beaconsBlocked }, status),
     );
   } catch (e) {}
 }
@@ -211,6 +214,7 @@ function connect() {
     if (m.type === "config") {
       enabled = m.enabled !== false;
       shieldsOff = new Set(Array.isArray(m.shieldsOff) ? m.shieldsOff : []);
+      engine = m.engine === "ubo" ? "ubo" : "shields";
       resetScriptlets();
     } else if (m.type === "update") {
       update();
@@ -257,7 +261,7 @@ function scriptletsFor(url) {
 }
 
 async function ensureScriptlets(url, tabId) {
-  if (!browser.contentScripts || off(tabId, url)) return;
+  if (!browser.contentScripts || engine !== "shields" || off(tabId, url)) return;
   let host;
   try {
     const u = new URL(url);
@@ -389,7 +393,7 @@ function decide(details) {
     // Documents are never blocked here (that's the phishing/malware check in
     // the app), but tracking parameters are removed.
     let url = stripTags(details.url);
-    if (shields) {
+    if (shields && engine === "shields") {
       const d = JSON.parse(shields.check(url, url, type === "main_frame" ? "document" : "subdocument"));
       if (d.rewritten) url = d.rewritten;
     }
@@ -410,7 +414,7 @@ function decide(details) {
       return { cancel: true };
     }
   }
-  if (!shields) return {};
+  if (!shields || engine !== "shields") return {};
   const d = JSON.parse(shields.check(details.url, source, type));
   if (d.block) {
     countBlocked(details.tabId);
@@ -456,7 +460,7 @@ browser.runtime.onMessage.addListener((m, sender) => {
   if (!m || !shields) return Promise.resolve(null);
   const tabId = sender.tab ? sender.tab.id : -1;
   const top = tabTop.get(tabId) || m.url;
-  if (off(tabId, top)) return Promise.resolve({ off: true });
+  if (engine !== "shields" || off(tabId, top)) return Promise.resolve({ off: true });
   if (m.type === "cosmetic") {
     return Promise.resolve(JSON.parse(shields.cosmetic(m.url)));
   }

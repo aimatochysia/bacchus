@@ -22,7 +22,11 @@ class SettingsScreen extends StatelessWidget {
     this.onDarkChanged,
     this.onKeyboardChanged,
     this.onSelfTest,
+    this.onBlockingEngine,
   });
+
+  /// Switches the blocking engine; returns an error message on failure.
+  final Future<String?> Function(String engine)? onBlockingEngine;
 
   /// Runs the privacy self-test (results and debug log open in a sheet).
   final VoidCallback? onSelfTest;
@@ -36,6 +40,47 @@ class SettingsScreen extends StatelessWidget {
   final PopupPolicy popups;
   final Safety safety;
   final Future<void> Function() onUpdateLists;
+
+  Future<void> _pickEngine(BuildContext context) async {
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Blocking engine'),
+        children: [
+          for (final (id, name, help) in const [
+            (
+              'shields',
+              'Bacchus Shields',
+              'Built in. Uses uBlock Origin\'s filter lists and scriptlets, '
+                  'with per-site switches in the Shields panel.',
+            ),
+            (
+              'ubo',
+              'uBlock Origin',
+              'The full extension, bundled with this app version. '
+                  'Use its dashboard for lists and per-site settings.',
+            ),
+          ])
+            ListTile(
+              leading: Icon(
+                settings.blockingEngine == id
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+              ),
+              title: Text(name),
+              subtitle: Text(help),
+              onTap: () => Navigator.pop(context, id),
+            ),
+        ],
+      ),
+    );
+    if (picked == null || picked == settings.blockingEngine) return;
+    final error = await onBlockingEngine!(picked);
+    if (error != null && context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Could not switch: $error')));
+    }
+  }
 
   static String _secs(int x) => switch (x) {
     0 => 'Immediately',
@@ -306,6 +351,19 @@ class SettingsScreen extends StatelessWidget {
                     onPressed: () => s.removeNeverSave(site),
                   ),
                 ),
+              section('Shields'),
+              ListTile(
+                leading: const Icon(Icons.shield_outlined),
+                title: const Text('Blocking engine'),
+                subtitle: Text(
+                  s.blockingEngine == 'ubo'
+                      ? 'uBlock Origin (bundled). Bacchus Shields stands down; '
+                            'tracking-parameter removal and beacon blocking stay on.'
+                      : 'Bacchus Shields: uBlock Origin\'s lists and scriptlets, built in.',
+                ),
+                enabled: onBlockingEngine != null,
+                onTap: () => _pickEngine(context),
+              ),
               section('Safety'),
               SwitchListTile(
                 secondary: const Icon(Icons.gpp_good_outlined),

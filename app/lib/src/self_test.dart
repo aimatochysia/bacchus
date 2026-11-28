@@ -209,7 +209,7 @@ class SelfTestRun extends ChangeNotifier {
   final Future<void> Function(bool on)? forceDark;
 
   /// Checks of the app's own state (encrypted store, settings), run first.
-  final List<SelfTestResult> Function()? appChecks;
+  final Future<List<SelfTestResult>> Function()? appChecks;
 
   final BrowserController _browser;
   final List<SelfTestResult> results = [];
@@ -268,7 +268,7 @@ class SelfTestRun extends ChangeNotifier {
       );
     }
     try {
-      final app = appChecks?.call() ?? const [];
+      final app = await appChecks?.call() ?? const <SelfTestResult>[];
       results.addAll(app);
       for (final r in app) {
         _log('app ${r.id} ${r.status.name} ${r.detail}');
