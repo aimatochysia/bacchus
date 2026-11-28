@@ -126,8 +126,10 @@ if [ "$ok" = 1 ]; then
     fi
     # Desktop site and zoom, as the page itself reports them.
     grep -E "^(desktop|zoom) " smoke/tabs.txt || true
-    if ! grep -qE "^desktop on .*width=([0-9]{4,})" smoke/tabs.txt; then
-      ok=0; echo "::error::desktop site: the page did not get a desktop-wide layout"
+    # Gecko lays a desktop page out 980 px wide; a phone is far narrower.
+    dwidth=$(sed -n 's/^desktop on .*width=\([0-9][0-9]*\).*/\1/p' smoke/tabs.txt | head -n 1)
+    if [ -z "$dwidth" ] || [ "$dwidth" -lt 900 ]; then
+      ok=0; echo "::error::desktop site: the page did not get a desktop-wide layout (width ${dwidth:-none})"
     fi
     if ! grep -qE "^desktop on ua_mobile=false" smoke/tabs.txt; then
       ok=0; echo "::error::desktop site: the page still saw a mobile user agent"
