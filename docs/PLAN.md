@@ -534,6 +534,14 @@ All builds run on **GitHub Actions** (the repo is public, so CI minutes are free
 - **Versions** come from git tags `vMAJOR.MINOR.PATCH`. The Android `versionName` is the
   tag, and `versionCode = MAJOR*10000 + MINOR*100 + PATCH` (always increasing). Untagged
   builds are `0.0.0-dev.<run>`.
+- **In-app self-test (dev builds only).** CI dev APKs have a 🧪 button in the toolbar
+  that runs privacy checks inside the real engine and lists pass/fail: GPC, UTC timezone,
+  normalized language, screen = window size, canvas protection, reduced timer precision,
+  no WebRTC local-IP leak, beacons and web push disabled, Google Analytics / Facebook /
+  DoubleClick blocked, tracking tags stripped from a followed link, http:// upgraded to
+  https://. It also links to outside checks (Quad9, Cloudflare ECH trace, BrowserLeaks,
+  Cover Your Tracks). Release builds don't include the button. New features add a check
+  here when they land.
 - **Releases** (`release.yml`): run it from the Actions tab and choose `patch`, `minor`
   or `major`. It reads the latest tag, bumps it, tags the commit, builds the release APK,
   signs it, and publishes a GitHub Release with:

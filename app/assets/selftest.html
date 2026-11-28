@@ -1,0 +1,105 @@
+<!doctype html>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<!-- Bacchus self-test (dev builds). Runs inside the real engine, then reports
+     results to the app through document.title ("BACCHUS_SELFTEST:<json>"),
+     then navigates to a tracking-tagged link so the app can check stripping. -->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Bacchus self-test</title>
+<style>body{font:15px system-ui,sans-serif;margin:16px}li{margin:4px 0}</style></head>
+<body><h3>Bacchus self-test running…</h3><ul id="out"></ul>
+<script>
+const results = [];
+function add(id, name, status, detail) {
+  results.push({id, name, status, detail: String(detail)});
+  const li = document.createElement('li');
+  li.textContent = (status === 'pass' ? '✓ ' : status === 'fail' ? '✗ ' : 'ℹ ') + name + ': ' + detail;
+  document.getElementById('out').appendChild(li);
+}
+const timeout = (ms) => new Promise(r => setTimeout(r, ms));
+
+async function tracker(id, name, url) {
+  try {
+    await Promise.race([fetch(url, {mode: 'no-cors', cache: 'no-store'}),
+                        timeout(8000).then(() => { throw new Error('timeout'); })]);
+    add(id, name, 'fail', 'request went through');
+  } catch (e) {
+    add(id, name, e.message === 'timeout' ? 'info' : 'pass',
+        e.message === 'timeout' ? 'no answer (offline?)' : 'blocked');
+  }
+}
+
+async function webrtc() {
+  if (typeof RTCPeerConnection !== 'function') {
+    add('webrtc', 'WebRTC IP leak', 'pass', 'WebRTC unavailable'); return;
+  }
+  const pc = new RTCPeerConnection({iceServers: []});
+  const cands = [];
+  pc.onicecandidate = (e) => { if (e.candidate) cands.push(e.candidate.candidate); };
+  pc.createDataChannel('x');
+  await pc.setLocalDescription(await pc.createOffer());
+  await timeout(2500);
+  pc.close();
+  const leaks = cands.filter(c => / typ host/.test(c) && !/\.local /.test(c));
+  add('webrtc', 'WebRTC IP leak', leaks.length ? 'fail' : 'pass',
+      leaks.length ? 'local IP exposed: ' + leaks[0] : cands.length + ' candidates, no local IP');
+}
+
+function canvas() {
+  // Draw a known image and read it back. Unprotected engines return exactly
+  // what was drawn; protected ones return a blank, randomized or noisy image.
+  const c = document.createElement('canvas'); c.width = 64; c.height = 16;
+  const g = c.getContext('2d');
+  g.fillStyle = '#ff6600'; g.fillRect(0, 0, 64, 16);
+  g.fillStyle = '#006699'; g.font = '12px serif'; g.fillText('Bacchus', 2, 12);
+  const px = g.getImageData(0, 0, 64, 2).data; // top rows: background only
+  let exact = 0;
+  for (let i = 0; i < px.length; i += 4) if (px[i] === 255 && px[i+1] === 102 && px[i+2] === 0) exact++;
+  const changed = exact !== px.length / 4 || c.toDataURL() !== c.toDataURL();
+  add('canvas', 'Canvas fingerprinting', changed ? 'pass' : 'fail',
+      changed ? 'canvas reads are altered' : 'canvas reads back exactly');
+}
+
+function timers() {
+  const deltas = new Set();
+  let last = performance.now();
+  const end = last + 300;
+  while (true) {
+    const t = performance.now();
+    if (t !== last) { deltas.add(Math.round((t - last) * 1000) / 1000); last = t; }
+    if (t > end) break;
+  }
+  const min = Math.min(...deltas);
+  add('timers', 'Timer precision reduced', min >= 16 ? 'pass' : min >= 1 ? 'info' : 'fail',
+      'smallest step ' + min + ' ms');
+}
+
+async function run() {
+  add('gpc', 'Global Privacy Control', navigator.globalPrivacyControl === true ? 'pass' : 'fail',
+      'navigator.globalPrivacyControl = ' + navigator.globalPrivacyControl);
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  add('timezone', 'Timezone hidden (UTC)',
+      (tz === 'UTC' || tz === 'Etc/UTC') && new Date().getTimezoneOffset() === 0 ? 'pass' : 'fail', tz);
+  add('language', 'Language normalized', navigator.languages.join(',') === 'en-US,en' ? 'pass' : 'fail',
+      navigator.languages.join(','));
+  add('screen', 'Screen size = window size', screen.width === innerWidth && screen.height === innerHeight ? 'pass' : 'fail',
+      screen.width + 'x' + screen.height + ' vs ' + innerWidth + 'x' + innerHeight);
+  add('cores', 'CPU cores reported', 'info', navigator.hardwareConcurrency);
+  add('ua', 'User agent', 'info', navigator.userAgent);
+  add('beacon', 'Tracking beacons disabled', typeof navigator.sendBeacon !== 'function' ? 'pass' : 'fail',
+      typeof navigator.sendBeacon);
+  add('push', 'Web push disabled', !('PushManager' in window) ? 'pass' : 'fail', 'PushManager ' + ('PushManager' in window ? 'present' : 'absent'));
+  canvas();
+  timers();
+  await webrtc();
+  await tracker('t_ga', 'Blocks Google Analytics', 'https://www.google-analytics.com/analytics.js');
+  await tracker('t_fb', 'Blocks Facebook pixel', 'https://connect.facebook.net/en_US/fbevents.js');
+  await tracker('t_dc', 'Blocks DoubleClick', 'https://securepubads.g.doubleclick.net/tag/js/gpt.js');
+  document.title = 'BACCHUS_SELFTEST:' + JSON.stringify(results);
+  await timeout(400);
+  // Cross-site link with tracking tags: the app checks what arrives.
+  location.href = 'https://example.com/?fbclid=bacchus&gclid=bacchus&utm_source=bacchus&keep=1';
+}
+run();
+</script></body></html>

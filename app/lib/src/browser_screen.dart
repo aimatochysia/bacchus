@@ -13,6 +13,8 @@ import 'package:material_ui/material_ui.dart';
 import 'browser_controller.dart';
 import 'popup_chip.dart';
 import 'popup_policy.dart';
+import 'self_test.dart';
+import 'self_test_sheet.dart';
 import 'url_input.dart';
 
 class BrowserScreen extends StatefulWidget {
@@ -36,6 +38,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
   int _pendingCount = 0;
   int _silentlyBlocked = 0;
   Timer? _chipTimer;
+  late final SelfTestRun _selfTest = SelfTestRun(_browser)
+    ..addListener(_onSelfTest);
 
   @override
   void initState() {
@@ -81,6 +85,22 @@ class _BrowserScreenState extends State<BrowserScreen> {
     setState(() => _pending = null);
   }
 
+  void _runSelfTest() => _selfTest.start();
+
+  void _onSelfTest() {
+    if (!_selfTest.done || !mounted) return;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => SelfTestSheet(
+        run: _selfTest,
+        onOpen: _browser.load,
+        onRerun: _runSelfTest,
+      ),
+    );
+  }
+
   void _submit(String text) {
     _addressFocus.unfocus();
     _browser.load(resolveInput(text));
@@ -89,6 +109,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   @override
   void dispose() {
     _chipTimer?.cancel();
+    _selfTest.dispose();
     _browser.removeListener(_onBrowserChanged);
     if (widget.controller == null) _browser.dispose();
     _address.dispose();
@@ -109,6 +130,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
               focus: _addressFocus,
               blockedCount: _silentlyBlocked,
               onSubmit: _submit,
+              onSelfTest: kDevBuild ? _runSelfTest : null,
+              selfTestRunning: _selfTest.running,
             ),
             if (_browser.loading)
               LinearProgressIndicator(
@@ -149,6 +172,8 @@ class _Toolbar extends StatelessWidget {
     required this.focus,
     required this.blockedCount,
     required this.onSubmit,
+    this.onSelfTest,
+    this.selfTestRunning = false,
   });
 
   final BrowserController browser;
@@ -156,6 +181,10 @@ class _Toolbar extends StatelessWidget {
   final FocusNode focus;
   final int blockedCount;
   final ValueChanged<String> onSubmit;
+
+  /// Dev builds only.
+  final VoidCallback? onSelfTest;
+  final bool selfTestRunning;
 
   @override
   Widget build(BuildContext context) {
@@ -195,6 +224,17 @@ class _Toolbar extends StatelessWidget {
               onSubmitted: onSubmit,
             ),
           ),
+          if (onSelfTest != null)
+            IconButton(
+              tooltip: 'Run privacy self-test',
+              onPressed: selfTestRunning ? null : onSelfTest,
+              icon: selfTestRunning
+                  ? const SizedBox.square(
+                      dimension: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.science_outlined),
+            ),
           IconButton(
             tooltip: browser.loading ? 'Stop' : 'Reload',
             onPressed: browser.loading ? browser.stop : browser.reload,
