@@ -33,6 +33,7 @@ import 'self_test_sheet.dart';
 import 'settings_screen.dart';
 import 'shields.dart';
 import 'shields_sheet.dart';
+import 'site_prefs.dart';
 import 'tab_session.dart';
 import 'tabs_sheet.dart';
 import 'url_input.dart';
@@ -62,6 +63,8 @@ enum _Menu {
   savePdf,
   print,
   viewSource,
+  desktop,
+  zoom,
 }
 
 class BrowserScreen extends StatefulWidget {
@@ -231,6 +234,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
       }
     };
     _browser.onContextMenu = _onContextMenu;
+    _browser.desktopFor = (url, private) =>
+        _prefs.desktopFor(url, private: private);
+    _shields.darkExtra = _prefs.extensionConfig;
+    _prefs.addListener(_onPrefs);
     _settings.addListener(_syncPullDistance);
     _syncPullDistance();
     _shields.pushDark();
@@ -264,6 +271,57 @@ class _BrowserScreenState extends State<BrowserScreen> {
   void _openSuggestion(Suggestion s) {
     _addressFocus.unfocus();
     _open(s.url, s.query);
+  }
+
+  // ---- desktop site and zoom (remembered per main domain) ----
+
+  late final SitePrefs _prefs = SitePrefs(_store, _settings);
+
+  void _onPrefs() {
+    // The dark mode extension applies the zoom in pages.
+    _shields.pushDark();
+    if (mounted) setState(() {});
+  }
+
+  bool get _desktopNow {
+    final t = _browser.active;
+    if (t == null) return false;
+    return t.url.startsWith('http')
+        ? _prefs.desktopFor(t.url, private: t.private)
+        : t.desktop;
+  }
+
+  int get _zoomNow {
+    final t = _browser.active;
+    if (t == null || !t.url.startsWith('http')) return 100;
+    return _prefs.zoomFor(t.url, private: t.private);
+  }
+
+  Future<void> _toggleDesktop() async {
+    final t = _browser.active;
+    if (t == null || !t.url.startsWith('http')) return;
+    final on = !_prefs.desktopFor(t.url, private: t.private);
+    _prefs.setDesktop(t.url, on, private: t.private);
+    try {
+      await _browser.setDesktop(t.id, on, url: on ? desktopUrl(t.url) : null);
+    } on Object {
+      // No engine (host tests).
+    }
+  }
+
+  bool _zooming = false;
+
+  void _zoomTo(int percent) {
+    final t = _browser.active;
+    if (t == null || !t.url.startsWith('http')) return;
+    _prefs.setZoom(t.url, percent, private: t.private);
+    setState(() => _zooming = true);
+  }
+
+  void _zoomStep({required bool zoomIn}) {
+    final t = _browser.active;
+    if (t == null || !t.url.startsWith('http')) return;
+    _zoomTo(_prefs.step(t.url, private: t.private, zoomIn: zoomIn));
   }
 
   /// How far the page is pulled down (1 or more: reloads on release).
@@ -385,6 +443,12 @@ class _BrowserScreenState extends State<BrowserScreen> {
           _onMenu(_Menu.bookmarks);
         case 'bookmark':
           if (_canBookmark) _toggleBookmark();
+        case 'zoomIn':
+          _zoomStep(zoomIn: true);
+        case 'zoomOut':
+          _zoomStep(zoomIn: false);
+        case 'zoomReset':
+          _zoomTo(100);
         default:
           if (action.startsWith('tab')) {
             final n = int.tryParse(action.substring(3));
@@ -823,6 +887,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       }
       log('back $back');
       await _keysCheck(log);
+      await _sitePrefsCheck(log);
     } on Object catch (e) {
       log('error $e');
     } finally {
@@ -850,6 +915,64 @@ class _BrowserScreenState extends State<BrowserScreen> {
       log('keys done ${ran.join(',')} tabs ${_browser.tabs.length}');
     } finally {
       _shortcutRan = null;
+    }
+  }
+
+  /// What the dark mode extension last heard from the page whose address
+  /// contains [marker] (user agent, width, zoom), or null.
+  Future<Map<String, dynamic>?> _pageReport(String marker) async {
+    for (var i = 0; i < 20; i++) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      final got = Completer<Map<String, dynamic>?>();
+      _browser.onDarkStatus = (st) {
+        if (!got.isCompleted) got.complete(st);
+      };
+      Map<String, dynamic>? st;
+      try {
+        await _browser.darkStatus();
+        st = await got.future.timeout(
+          const Duration(seconds: 3),
+          onTimeout: () => null,
+        );
+      } on Object {
+        st = null;
+      } finally {
+        _browser.onDarkStatus = null;
+      }
+      for (final p in (st?['pages'] as List?) ?? const []) {
+        final m = Map<String, dynamic>.from(p as Map);
+        if ((m['url'] as String? ?? '').contains(marker)) return m;
+      }
+    }
+    return null;
+  }
+
+  /// Smoke test: desktop site and zoom on a real page, read back from the
+  /// page itself (user agent, layout width, CSS zoom).
+  Future<void> _sitePrefsCheck(void Function(String) log) async {
+    String line(Map<String, dynamic>? m) => m == null
+        ? 'no report'
+        : 'ua_mobile=${(m['ua'] as String? ?? '').contains('Mobile')} '
+              'width=${m['width']} zoom=${m['zoom']}';
+    try {
+      await _browser.load('https://example.com/?bacchus_mobile=1');
+      log('desktop off ${line(await _pageReport('bacchus_mobile'))}');
+      await _toggleDesktop();
+      await Future<void>.delayed(const Duration(seconds: 2));
+      await _browser.load('https://example.com/?bacchus_desktop=1');
+      final d = await _pageReport('bacchus_desktop');
+      log('desktop on ${line(d)} ua ${d?['ua']}');
+      _zoomTo(150);
+      await Future<void>.delayed(const Duration(seconds: 1));
+      await _browser.load('https://example.com/?bacchus_zoom=1');
+      log('zoom set ${line(await _pageReport('bacchus_zoom'))}');
+    } on Object catch (e) {
+      log('desktop error $e');
+    } finally {
+      _zoomTo(100);
+      if (_desktopNow) await _toggleDesktop();
+      if (mounted) setState(() => _zooming = false);
+      log('desktop saved after reset ${_prefs.saved().length}');
     }
   }
 
@@ -1124,6 +1247,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
         }
       }
       _policy.forget(url);
+      _prefs.forget(url);
       await _shields.forget(url);
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -1225,6 +1349,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     if (store != null) {
       await step('history', store.clearHistory);
       await step('site settings', store.clearSites);
+      await step('zoom and desktop sites', _prefs.clearAll);
       if (bookmarks) await step('bookmarks', store.clearBookmarks);
     }
     if (vault && widget.vault != null) {
@@ -1280,6 +1405,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       // for the previous one.
       _addressTab = id;
       if (_finding) _closeFind();
+      _zooming = false;
       _address.text = shown;
       if (_addressFocus.hasFocus) {
         _address.selection = TextSelection(
@@ -1292,7 +1418,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
     if (_browser.tabs.isEmpty) _ensureTab();
     _blocked.removeWhere((id, _) => _browser.tab(id) == null);
-    if (!_browser.tabs.any((t) => t.private)) _downloads.discardPrivate();
+    if (!_browser.tabs.any((t) => t.private)) {
+      _downloads.discardPrivate();
+      _prefs.clearPrivate();
+    }
     setState(() {});
   }
 
@@ -1494,6 +1623,40 @@ class _BrowserScreenState extends State<BrowserScreen> {
               ? 'utm_*, fbclid, gclid and ${stripParams.length - 2} more removed; '
                     'YouTube/Spotify si and feature removed only on those sites'
               : 'got $a | $b | $c',
+        ),
+      );
+    }
+    // Zoom and desktop site in a private tab: used, never saved.
+    {
+      const probe = 'https://zoom.bacchus-selftest.example/page';
+      _prefs.setZoom(probe, 150, private: true);
+      _prefs.setDesktop(probe, true, private: true);
+      Map<String, dynamic> stored = const {};
+      try {
+        stored = store?.site('https://bacchus-selftest.example') ?? const {};
+      } on Object {
+        stored = const {};
+      }
+      final used =
+          _prefs.zoomFor(probe, private: true) == 150 &&
+          _prefs.desktopFor(probe, private: true);
+      final notNormal = _prefs.zoomFor(probe, private: false) == 100;
+      final ok =
+          used &&
+          notNormal &&
+          stored['zoom'] == null &&
+          stored['desktop'] == null;
+      _prefs.forget(probe);
+      out.add(
+        r(
+          'site_prefs_private',
+          'Private tabs never save zoom or desktop site',
+          ok,
+          ok
+              ? 'used in private tabs only, nothing in the store; '
+                    '${_prefs.saved().length} site(s) saved from normal tabs, '
+                    'always desktop ${_settings.alwaysDesktop}'
+              : 'used $used, normal unaffected $notNormal, stored $stored',
         ),
       );
     }
@@ -1855,6 +2018,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
             onSelfTest: _selfTest.running ? null : _runSelfTest,
             onBlockingEngine: _setBlockingEngine,
             onBurnOnExitChanged: _syncBurnOnExit,
+            sitePrefs: _prefs,
           ),
         );
       case _Menu.selfTest:
@@ -1869,6 +2033,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
         _printPage();
       case _Menu.viewSource:
         _viewSource();
+      case _Menu.desktop:
+        _toggleDesktop();
+      case _Menu.zoom:
+        setState(() => _zooming = true);
     }
   }
 
@@ -1890,6 +2058,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
     _suggest.removeListener(_onSuggest);
     _suggest.dispose();
     _settings.removeListener(_syncPullDistance);
+    _prefs.removeListener(_onPrefs);
+    _prefs.dispose();
     _findText.dispose();
     _findFocus.dispose();
     _blockedToday.dispose();
@@ -1928,6 +2098,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
       darkPages: _settings.darkPages,
       builtInKeyboard: _builtInKeyboard,
       selfTestRunning: _selfTest.running,
+      desktop: _desktopNow,
+      zoom: _zoomNow,
+      webPage: _browser.url.startsWith('http'),
     );
     return PopScope(
       canPop: false,
@@ -1964,6 +2137,15 @@ class _BrowserScreenState extends State<BrowserScreen> {
                   onNext: () => _find(),
                   onPrevious: () => _find(backwards: true),
                   onClose: _closeFind,
+                ),
+              if (_zooming && _browser.url.startsWith('http'))
+                _ZoomBar(
+                  percent: _zoomNow,
+                  saved: !(_browser.active?.private ?? false),
+                  onIn: () => _zoomStep(zoomIn: true),
+                  onOut: () => _zoomStep(zoomIn: false),
+                  onReset: () => _zoomTo(100),
+                  onClose: () => setState(() => _zooming = false),
                 ),
               Expanded(
                 child: Stack(
@@ -2099,7 +2281,19 @@ class _Toolbar extends StatelessWidget {
     required this.darkPages,
     required this.builtInKeyboard,
     this.selfTestRunning = false,
+    this.desktop = false,
+    this.zoom = 100,
+    this.webPage = false,
   });
+
+  /// A web page (http or https) is shown, so page actions apply.
+  final bool webPage;
+
+  /// The page is shown as a desktop site.
+  final bool desktop;
+
+  /// The page zoom in percent.
+  final int zoom;
 
   final BrowserController browser;
   final TextEditingController address;
@@ -2133,7 +2327,7 @@ class _Toolbar extends StatelessWidget {
         children: [
           Icon(icon, size: 20),
           const SizedBox(width: 12),
-          Text(label),
+          Flexible(child: Text(label, overflow: TextOverflow.ellipsis)),
         ],
       ),
     );
@@ -2254,25 +2448,37 @@ class _Toolbar extends StatelessWidget {
                 _Menu.copyAddress,
                 Icons.content_copy,
                 'Copy clean address',
-                enabled: canBookmark,
+                enabled: webPage,
               ),
               item(
                 _Menu.savePdf,
                 Icons.picture_as_pdf_outlined,
                 'Save as PDF',
-                enabled: canBookmark,
+                enabled: webPage,
               ),
               item(
                 _Menu.print,
                 Icons.print_outlined,
                 'Print',
-                enabled: canBookmark,
+                enabled: webPage,
               ),
               item(
                 _Menu.viewSource,
                 Icons.code,
                 'View page source',
-                enabled: canBookmark,
+                enabled: webPage,
+              ),
+              CheckedPopupMenuItem(
+                value: _Menu.desktop,
+                checked: desktop,
+                enabled: webPage,
+                child: const Text('Desktop site'),
+              ),
+              item(
+                _Menu.zoom,
+                Icons.zoom_in,
+                'Zoom ($zoom %)',
+                enabled: webPage,
               ),
               const PopupMenuDivider(),
               item(
@@ -2385,6 +2591,85 @@ class _FindBar extends StatelessWidget {
             ),
             IconButton(
               tooltip: 'Close find',
+              onPressed: onClose,
+              icon: const Icon(Icons.close),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// [url] without a leading "m." or "mobile.", which serve the mobile site
+/// whatever the browser asks for; null when there is none.
+String? desktopUrl(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null || !uri.scheme.startsWith('http')) return null;
+  for (final p in const ['m.', 'mobile.']) {
+    final rest = uri.host.startsWith(p) ? uri.host.substring(p.length) : '';
+    if (rest.contains('.')) return uri.replace(host: rest).toString();
+  }
+  return null;
+}
+
+/// Page zoom: smaller, the percentage (tap: back to 100 %), bigger, close.
+class _ZoomBar extends StatelessWidget {
+  const _ZoomBar({
+    required this.percent,
+    required this.saved,
+    required this.onIn,
+    required this.onOut,
+    required this.onReset,
+    required this.onClose,
+  });
+
+  final int percent;
+
+  /// Remembered for the site (normal tabs), or only until private tabs close.
+  final bool saved;
+  final VoidCallback onIn;
+  final VoidCallback onOut;
+  final VoidCallback onReset;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.surfaceContainer,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        child: Row(
+          children: [
+            const Icon(Icons.zoom_in, size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                saved
+                    ? 'Zoom for this site'
+                    : 'Zoom, not saved in private tabs',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: scheme.onSurfaceVariant),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Zoom out',
+              onPressed: percent > SitePrefs.zoomSteps.first ? onOut : null,
+              icon: const Icon(Icons.remove),
+            ),
+            TextButton(
+              onPressed: percent == 100 ? null : onReset,
+              child: Text('$percent %'),
+            ),
+            IconButton(
+              tooltip: 'Zoom in',
+              onPressed: percent < SitePrefs.zoomSteps.last ? onIn : null,
+              icon: const Icon(Icons.add),
+            ),
+            IconButton(
+              tooltip: 'Close zoom',
               onPressed: onClose,
               icon: const Icon(Icons.close),
             ),

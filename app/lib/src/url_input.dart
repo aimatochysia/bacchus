@@ -44,6 +44,23 @@ String siteKey(String url) {
   return '${uri.scheme}://$host';
 }
 
+final _twoLevel = RegExp(r'\.(co|com|net|org|gov|ac|edu|or|ne|go)\.[a-z]{2}$');
+
+/// The main domain of [url]'s host: youtube.com for m.youtube.com, or
+/// bbc.co.uk for www.bbc.co.uk (the last two labels, or three under common
+/// two-level endings). Addresses by IP, localhost and the like stay as they
+/// are. Empty when [url] has no host.
+String mainDomain(String url) {
+  final host = (Uri.tryParse(url)?.host ?? '').toLowerCase();
+  if (host.isEmpty) return '';
+  if (RegExp(r'^[\d.]+$').hasMatch(host) || host.contains(':')) return host;
+  final parts = host.split('.');
+  final keep = _twoLevel.hasMatch(host) ? 3 : 2;
+  return parts.length <= keep
+      ? host
+      : parts.sublist(parts.length - keep).join('.');
+}
+
 /// Text to show in the address bar for [url]: nothing for internal data: pages.
 String displayUrl(String url, {String? query}) {
   if (query != null) return query;

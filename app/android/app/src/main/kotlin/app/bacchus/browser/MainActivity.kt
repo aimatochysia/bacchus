@@ -62,6 +62,10 @@ class MainActivity : FlutterFragmentActivity() {
             KeyEvent.KEYCODE_D -> if (shift) null else "bookmark"
             in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_8 -> if (shift) null else "tab${e.keyCode - KeyEvent.KEYCODE_0}"
             KeyEvent.KEYCODE_9 -> if (shift) null else "tabLast"
+            // Page zoom: Ctrl+plus (also Ctrl+= and Ctrl+Shift+=), Ctrl+minus, Ctrl+0.
+            KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_NUMPAD_ADD -> "zoomIn"
+            KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_NUMPAD_SUBTRACT -> if (shift) null else "zoomOut"
+            KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_NUMPAD_0 -> if (shift) null else "zoomReset"
             else -> null
         }
     }
@@ -71,8 +75,17 @@ class MainActivity : FlutterFragmentActivity() {
         if (burnOnExit) ExitService.set(applicationContext, true)
     }
 
+    /** The engine [browser] was made for. */
+    private var configured: FlutterEngine? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // Seen on first start: called twice for the same engine. A second
+        // BrowserChannel would install the built-in extensions again and race
+        // the first for their ports, leaving Shields and dark mode deaf.
+        android.util.Log.i("bacchus-app", "configureFlutterEngine ${System.identityHashCode(flutterEngine)}, again ${configured === flutterEngine}")
+        if (configured === flutterEngine) return
+        configured = flutterEngine
         val runtime = BacchusRuntime.get(applicationContext)
         val channel = BrowserChannel(flutterEngine.dartExecutor.binaryMessenger, runtime, applicationContext)
         browser = channel
@@ -284,6 +297,7 @@ class MainActivity : FlutterFragmentActivity() {
     override fun onDestroy() {
         browser?.close()
         browser = null
+        configured = null
         super.onDestroy()
     }
 

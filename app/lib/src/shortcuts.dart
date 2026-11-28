@@ -33,6 +33,8 @@ const keyboardShortcuts = <(String, List<(String, String)>)>[
       ('Ctrl+F', 'Find in page'),
       ('Ctrl+L', 'Address bar'),
       ('Ctrl+D', 'Bookmark this page'),
+      ('Ctrl+plus / Ctrl+minus', 'Zoom in / out (kept for the site)'),
+      ('Ctrl+0', 'Zoom back to 100 %'),
     ],
   ),
   (

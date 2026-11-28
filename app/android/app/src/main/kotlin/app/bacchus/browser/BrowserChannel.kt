@@ -62,6 +62,20 @@ class BrowserChannel(
 
         /** Restored tab not opened yet: its saved state, applied on first use. */
         var pendingState: String? = null
+
+        /** Loads as a desktop site (desktop user agent and viewport). */
+        var desktop = false
+    }
+
+    /** Switches [tab] to the desktop or mobile site; true if it changed. */
+    private fun applyDesktop(tab: Tab, on: Boolean): Boolean {
+        if (tab.desktop == on) return false
+        tab.desktop = on
+        tab.session.settings.userAgentMode =
+            if (on) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+        tab.session.settings.viewportMode =
+            if (on) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+        return true
     }
 
     /** Built-in (Rust) keyboard instead of the system one (PLAN.md 3.9). */
@@ -116,9 +130,9 @@ class BrowserChannel(
     private val appContext = runtimeContext
     private val downloads = Downloads(runtimeContext) { m, a -> channel.invokeMethod(m, a) }
     private val executor by lazy { GeckoWebExecutor(runtime) }
-    private val dark = DarkMode(runtime) { status -> channel.invokeMethod("onDarkStatus", status) }
+    private val dark = DarkMode.get(runtime).also { it.onStatus = { status -> channel.invokeMethod("onDarkStatus", status) } }
     private val ubo = Ubo(runtime)
-    private val shields = Shields(runtime) { status -> channel.invokeMethod("onShieldsStatus", status) }
+    private val shields = Shields.get(runtime).also { it.onStatus = { status -> channel.invokeMethod("onShieldsStatus", status) } }
 
     init {
         channel.setMethodCallHandler(this)
@@ -300,8 +314,22 @@ class BrowserChannel(
                     "checkLoad",
                     mapOf("tab" to tab.id, "value" to uri),
                     object : MethodChannel.Result {
-                        override fun success(result: Any?) =
-                            answer.complete(if (result == false) AllowOrDeny.DENY else AllowOrDeny.ALLOW)
+                        override fun success(result: Any?) {
+                            // A bool, or {allow, desktop}: desktop says which
+                            // site this address should get (remembered per site).
+                            val m = result as? Map<*, *>
+                            val allow = if (m != null) m["allow"] != false else result != false
+                            val desktop = m?.get("desktop") as? Boolean
+                            if (allow && desktop != null && desktop != tab.desktop) {
+                                // The user agent must change before the request
+                                // goes out: stop this load and start it again.
+                                applyDesktop(tab, desktop)
+                                answer.complete(AllowOrDeny.DENY)
+                                main.post { tab.session.loadUri(uri) }
+                                return
+                            }
+                            answer.complete(if (allow) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
+                        }
 
                         // Never block browsing because the check itself failed.
                         override fun error(code: String, msg: String?, details: Any?) =
@@ -446,7 +474,7 @@ class BrowserChannel(
         downloads.discardAll()
         channel.setMethodCallHandler(null)
         view?.releaseSession()
-        tabs.values.forEach { it.session.close() }
+        tabs.values.forEach { shields.detach(it.session); it.session.close() }
         tabs.clear()
     }
 
@@ -494,6 +522,7 @@ class BrowserChannel(
                 val state = call.argument<String>("state")?.takeIf { it.isNotBlank() && !private }
                 val url = call.argument<String>("url")?.takeIf { it.isNotBlank() }
                 val tab = if (state != null) restoredTab(state, url) else newTab(private)
+                if (call.argument<Boolean>("desktop") == true) applyDesktop(tab, true)
                 if (call.argument<Boolean>("select") != false) select(tab.id)
                 if (state == null) url?.let { tab.session.loadUri(it) }
                 result.success(tab.id)
@@ -533,6 +562,15 @@ class BrowserChannel(
                 } catch (e: Exception) {
                     result.error("find", e.message, null)
                 }
+            }
+            // Desktop site on or off, then the page again: [url] (e.g. the
+            // address without "m.") or a reload.
+            "setDesktop" -> {
+                val tab = target(call) ?: return result.error("no_tab", "no tab", null)
+                applyDesktop(tab, call.argument<Boolean>("on") == true)
+                val url = call.argument<String>("url")?.takeIf { it.isNotBlank() }
+                if (url != null) tab.session.loadUri(url) else tab.session.reload()
+                result.success(tab.desktop)
             }
             "findClear" -> {
                 target(call)?.session?.finder?.clear()

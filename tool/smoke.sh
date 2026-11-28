@@ -27,6 +27,8 @@ timeout 20 adb shell dumpsys activity activities | grep -E "mResumedActivity|top
 echo "---- crash and app log ----"
 grep -E "AndroidRuntime|FATAL|F DEBUG|F libc|Abort message|backtrace|#[0-9]{2} pc|flutter|Gecko|bacchus|Exception|Caused by|ANR" smoke/logcat.txt \
   | grep -v -E "chatty|GnssLocation" | tail -n 400
+echo "---- engine and extension start ----"
+grep -E " (bacchus-app|bacchus-shields|bacchus-dark)( *):|\[bacchus-(shields|dark)\] (port|background|connectNative|no config)" smoke/logcat.txt | head -n 40 || true
 # A Java crash in the app process counts even if Android restarted it.
 if grep -q "FATAL EXCEPTION.*" smoke/logcat.txt && grep -A2 "FATAL EXCEPTION" smoke/logcat.txt | grep -q "Process: $pkg"; then
   ok=0
@@ -96,7 +98,8 @@ if [ "$ok" = 1 ]; then
       sleep 2
       timeout 20 adb shell input keycombination 113 51 || echo "keycombination Ctrl+W failed"
     fi
-    for i in $(seq 1 30); do
+    # Then desktop site and zoom checks, before BACCHUS_TABS_END.
+    for i in $(seq 1 60); do
       if timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_TABS_END"; then break; fi
       if ! timeout 20 adb shell pidof "$pkg" >/dev/null; then ok=0; echo "process gone after the restart"; break; fi
       sleep 5
@@ -122,6 +125,22 @@ if [ "$ok" = 1 ]; then
     echo "keyboard shortcuts: tabs $start, after Ctrl+T ${opened:-none}, after Ctrl+W ${closed:-none}"
     if [ -z "$start" ] || [ "$opened" != "$((start + 1))" ] || [ "$closed" != "$start" ]; then
       ok=0; echo "::error::keyboard shortcuts: Ctrl+T then Ctrl+W should go from $start to $((start + 1)) to $start tabs"
+    fi
+    # Desktop site and zoom, as the page itself reports them.
+    grep -E "^(desktop|zoom) " smoke/tabs.txt || true
+    # Gecko lays a desktop page out 980 px wide; a phone is far narrower.
+    dwidth=$(sed -n 's/^desktop on .*width=\([0-9][0-9]*\).*/\1/p' smoke/tabs.txt | head -n 1)
+    if [ -z "$dwidth" ] || [ "$dwidth" -lt 900 ]; then
+      ok=0; echo "::error::desktop site: the page did not get a desktop-wide layout (width ${dwidth:-none})"
+    fi
+    if ! grep -qE "^desktop on ua_mobile=false" smoke/tabs.txt; then
+      ok=0; echo "::error::desktop site: the page still saw a mobile user agent"
+    fi
+    if ! grep -qE "^zoom set .*zoom=1.5" smoke/tabs.txt; then
+      ok=0; echo "::error::zoom: 150 % was not applied to the page"
+    fi
+    if ! grep -qx "desktop saved after reset 0" smoke/tabs.txt; then
+      ok=0; echo "::error::zoom/desktop: reset left something saved"
     fi
   fi
   if [ "$ok" = 1 ] && grep -q "BACCHUS_TABS_END" smoke/logcat-after-restart.txt; then

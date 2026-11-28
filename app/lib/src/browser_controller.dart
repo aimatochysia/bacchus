@@ -28,6 +28,9 @@ class TabState {
   /// A page input has focus and wants the built-in keyboard.
   bool keyboard = false;
 
+  /// Shown as a desktop site (desktop user agent and layout).
+  bool desktop = false;
+
   /// Requests Shields blocked on the current page.
   int blocked = 0;
 
@@ -118,6 +121,11 @@ class BrowserController extends ChangeNotifier {
   /// More requests were blocked in a tab (for the daily count).
   void Function(TabState tab, int more)? onBlockedMore;
 
+  /// Whether [url] should load as a desktop site in a normal or private tab
+  /// (remembered per site, see SitePrefs). Asked before every top-level load
+  /// and when a tab opens.
+  bool Function(String url, bool private)? desktopFor;
+
   /// A keyboard shortcut (see MainActivity.shortcutFor), by action name.
   void Function(String action)? onShortcut;
 
@@ -142,13 +150,17 @@ class BrowserController extends ChangeNotifier {
     String? state,
     String? title,
   }) async {
+    final desktop = url != null && url.startsWith('http')
+        ? desktopFor?.call(url, private) ?? false
+        : false;
     final id = await _channel.invokeMethod<int>('newTab', {
       'private': private,
       'url': url,
       'select': select,
+      if (desktop) 'desktop': true,
       if (state != null && state.isNotEmpty && !private) 'state': state,
     });
-    final t = TabState(id!, private: private);
+    final t = TabState(id!, private: private)..desktop = desktop;
     if (url != null) t.url = url;
     if (title != null) t.title = title;
     if (state != null && !private) t.sessionState = state;
@@ -194,6 +206,18 @@ class BrowserController extends ChangeNotifier {
       _channel.invokeMethod('forward', {'tab': _activeId});
   Future<void> reload() => _channel.invokeMethod('reload', {'tab': _activeId});
   Future<void> stop() => _channel.invokeMethod('stop', {'tab': _activeId});
+
+  /// Desktop site on or off for [tab], then loads [url] (e.g. the address
+  /// without "m.") or reloads.
+  Future<void> setDesktop(int tab, bool on, {String? url}) async {
+    await _channel.invokeMethod('setDesktop', {
+      'tab': tab,
+      'on': on,
+      'url': ?url,
+    });
+    _tabs[tab]?.desktop = on;
+    notifyListeners();
+  }
 
   /// Finds [text] in the page (again: the next match; [backwards]: the
   /// previous one), highlighting all matches.
@@ -352,13 +376,28 @@ class BrowserController extends ChangeNotifier {
       return null;
     }
     if (call.method == 'checkLoad') {
+      final tabId = args['tab'] as int;
+      final url = args['value'] as String;
       final check = onCheckLoad;
-      if (check == null) return true;
-      try {
-        return await check(args['tab'] as int, args['value'] as String);
-      } on Object {
-        return true;
+      var allow = true;
+      if (check != null) {
+        try {
+          allow = await check(tabId, url);
+        } on Object {
+          allow = true;
+        }
       }
+      final t = _tabs[tabId];
+      final want = desktopFor;
+      if (want == null || t == null) return allow;
+      bool desktop;
+      try {
+        desktop = want(url, t.private);
+      } on Object {
+        return allow;
+      }
+      if (allow) t.desktop = desktop;
+      return {'allow': allow, 'desktop': desktop};
     }
     switch (call.method) {
       case 'onShortcut':

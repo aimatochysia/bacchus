@@ -4,6 +4,7 @@
 
 package app.bacchus.browser
 
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import org.mozilla.geckoview.GeckoResult
@@ -18,10 +19,11 @@ import org.mozilla.geckoview.WebExtension
  * port open for status and per-site config; content scripts report each
  * tab's blocked count through the tab's session.
  */
-class Shields(
-    private val runtime: GeckoRuntime,
-    private val onStatus: (Map<String, Any?>) -> Unit,
-) {
+class Shields private constructor(private val runtime: GeckoRuntime) {
+    /** Where status goes: the current BrowserChannel (see [get]). */
+    var onStatus: (Map<String, Any?>) -> Unit = {}
+    private var started = false
+
     private var extension: WebExtension? = null
     private var port: WebExtension.Port? = null
     private var config: JSONObject = JSONObject().put("type", "config").put("enabled", true)
@@ -29,7 +31,10 @@ class Shields(
     var error: String? = null
         private set
 
+    /** Installs the extension once per process; later calls do nothing. */
     fun start() {
+        if (started) return
+        started = true
         runtime.webExtensionController
             .ensureBuiltIn(URI, ID)
             .then { ext ->
@@ -41,6 +46,7 @@ class Shields(
                 }
             }
             .accept({ ext ->
+                Log.i(TAG, "installed ${ext?.metaData?.version}, private ${ext?.metaData?.allowedInPrivateBrowsing}")
                 if (ext == null) return@accept
                 extension = ext
                 ext.setMessageDelegate(appDelegate, "bacchus")
@@ -48,6 +54,7 @@ class Shields(
                 pendingSessions.clear()
             }, { e ->
                 error = e?.message ?: "install failed"
+                Log.w(TAG, "install failed: $error")
                 onStatus(mapOf("ready" to false, "errors" to mapOf("install" to error)))
             })
     }
@@ -114,12 +121,14 @@ class Shields(
         }
 
         override fun onDisconnect(port: WebExtension.Port) {
+            Log.i(TAG, "port disconnected (current ${this@Shields.port === port})")
             if (this@Shields.port === port) this@Shields.port = null
         }
     }
 
     private val appDelegate = object : WebExtension.MessageDelegate {
         override fun onConnect(port: WebExtension.Port) {
+            Log.i(TAG, "port connected")
             this@Shields.port = port
             port.setDelegate(portDelegate)
             port.postMessage(config)
@@ -127,7 +136,18 @@ class Shields(
     }
 
     companion object {
+        private var instance: Shields? = null
+
+        /**
+         * One per process. The extension's background keeps its port to the
+         * object that first answered it, so a second BrowserChannel (the
+         * activity made again in the same process) must reuse this one, or
+         * it would never hear from the extension.
+         */
+        fun get(runtime: GeckoRuntime): Shields = instance ?: Shields(runtime).also { instance = it }
+
         const val ID = "shields@bacchus.app"
+        private const val TAG = "bacchus-shields"
         const val URI = "resource://android/assets/flutter_assets/assets/extensions/shields/"
 
         /** JSON from the extension → values the Flutter codec can send. */

@@ -11,6 +11,7 @@ import 'popup_policy.dart';
 import 'safety.dart';
 import 'search.dart';
 import 'shortcuts.dart';
+import 'site_prefs.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({
@@ -25,7 +26,11 @@ class SettingsScreen extends StatelessWidget {
     this.onSelfTest,
     this.onBlockingEngine,
     this.onBurnOnExitChanged,
+    this.sitePrefs,
   });
+
+  /// Zoom levels and desktop choices kept per site.
+  final SitePrefs? sitePrefs;
 
   /// Called after "Burn when leaving Bacchus" was switched.
   final VoidCallback? onBurnOnExitChanged;
@@ -546,6 +551,30 @@ class SettingsScreen extends StatelessWidget {
                     s.virusTotalSwitch = false;
                   },
                 ),
+              section('Sites'),
+              SwitchListTile(
+                secondary: const Icon(Icons.desktop_windows_outlined),
+                title: const Text('Always use desktop sites'),
+                subtitle: const Text(
+                  'Pages load with the desktop layout, which suits a tablet. '
+                  'Menu → Desktop site still switches one site back.',
+                ),
+                value: s.alwaysDesktop,
+                onChanged: (v) => s.alwaysDesktop = v,
+              ),
+              if (sitePrefs case final prefs?)
+                ListTile(
+                  leading: const Icon(Icons.zoom_in),
+                  title: const Text('Zoom and desktop sites'),
+                  subtitle: const Text(
+                    'Kept per site for normal tabs. Burn and "Forget this site" clear them.',
+                  ),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => SitePrefsScreen(prefs: prefs),
+                    ),
+                  ),
+                ),
               section('Popups'),
               ListTile(
                 leading: const Icon(Icons.web_asset_off_outlined),
@@ -697,6 +726,56 @@ class _PopupSitesState extends State<_PopupSites> {
                   ),
               ],
             ),
+    );
+  }
+}
+
+/// Settings → Zoom and desktop sites: what is kept per site, with a reset.
+class SitePrefsScreen extends StatelessWidget {
+  const SitePrefsScreen({super.key, required this.prefs});
+  final SitePrefs prefs;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Zoom and desktop sites')),
+      body: ListenableBuilder(
+        listenable: prefs,
+        builder: (context, _) {
+          final all = prefs.saved();
+          if (all.isEmpty) {
+            return const Padding(
+              padding: EdgeInsets.all(24),
+              child: Text(
+                'Nothing saved yet. Zoom (menu → Zoom, or Ctrl+plus) and '
+                'menu → Desktop site are remembered here per site.',
+                textAlign: TextAlign.center,
+              ),
+            );
+          }
+          return ListView(
+            children: [
+              for (final e in all)
+                ListTile(
+                  leading: const Icon(Icons.public),
+                  title: Text(e.domain),
+                  subtitle: Text(
+                    [
+                      if (e.zoom != null) 'Zoom ${e.zoom} %',
+                      if (e.desktop != null)
+                        e.desktop! ? 'Desktop site' : 'Mobile site',
+                    ].join(' · '),
+                  ),
+                  trailing: IconButton(
+                    tooltip: 'Reset ${e.domain}',
+                    icon: const Icon(Icons.restart_alt),
+                    onPressed: () => prefs.reset(e.domain),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
     );
   }
 }

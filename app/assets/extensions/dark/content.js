@@ -40,6 +40,9 @@
         answered: state.answered,
         on: state.on,
         styles: document.querySelectorAll("style.darkreader").length,
+        ua: navigator.userAgent,
+        width: window.innerWidth,
+        zoom: (document.documentElement && document.documentElement.style.getPropertyValue("zoom")) || "",
         bg,
         error: state.error,
       }))
@@ -56,14 +59,27 @@
     state.error = "Dark Reader script did not load";
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", report, { once: true });
     else report();
-    return;
+  } else {
+    // Dark Reader fetches cross-origin stylesheets to invert them.
+    try {
+      DarkReader.setFetchMethod((url) => fetch(url, { credentials: "omit", referrerPolicy: "no-referrer" }));
+    } catch (e) {
+      fail("setFetchMethod", e);
+    }
   }
 
-  // Dark Reader fetches cross-origin stylesheets to invert them.
-  try {
-    DarkReader.setFetchMethod((url) => fetch(url, { credentials: "omit", referrerPolicy: "no-referrer" }));
-  } catch (e) {
-    fail("setFetchMethod", e);
+  // Page zoom, kept per site by the app (GeckoView has no zoom of its own
+  // to set). CSS zoom on the top document scales everything, frames too.
+  function setZoom(percent) {
+    if (!isTop) return;
+    const root = document.documentElement;
+    if (!root) return;
+    const z = Number(percent) || 100;
+    if (z === 100) {
+      if (root.style.getPropertyValue("zoom")) root.style.removeProperty("zoom");
+    } else {
+      root.style.setProperty("zoom", String(z / 100), "important");
+    }
   }
 
   function apply() {
@@ -77,6 +93,12 @@
         state.answered++;
         log("settings", JSON.stringify(s));
         if (!s) return;
+        try {
+          setZoom(s.zoom);
+        } catch (e) {
+          fail("zoom", e);
+        }
+        if (!state.loaded) return;
         try {
           if (s.on) {
             DarkReader.enable(s.theme);

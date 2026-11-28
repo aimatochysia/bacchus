@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Bacchus Shields",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Built-in ad, tracker and cookie-banner blocking (adblock-rust).",
   "browser_specific_settings": {
     "gecko": { "id": "shields@bacchus.app" }

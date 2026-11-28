@@ -213,7 +213,9 @@ function sendStatus() {
 function connect() {
   try {
     port = browser.runtime.connectNative("bacchus");
+    console.log("[bacchus-shields] port opened");
   } catch (e) {
+    console.log("[bacchus-shields] connectNative failed", String(e && e.message || e));
     port = null;
     return;
   }
@@ -223,6 +225,7 @@ function connect() {
   let answered = false;
   setTimeout(() => {
     if (!answered && port === mine) {
+      console.log("[bacchus-shields] no config from the app in 3 s, reconnecting");
       try {
         mine.disconnect();
       } catch (e) {}
@@ -248,7 +251,8 @@ function connect() {
       port.postMessage({ type: "check", id: m.id, decision: d, ready: !!shields });
     }
   });
-  port.onDisconnect.addListener(() => {
+  port.onDisconnect.addListener((p) => {
+    console.log("[bacchus-shields] port closed", String((p && p.error && p.error.message) || ""));
     port = null;
     setTimeout(connect, 1000);
   });
