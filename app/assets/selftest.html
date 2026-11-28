@@ -1,0 +1,244 @@
+<!doctype html>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<!-- Bacchus self-test (dev builds only).
+     Runs inside the real engine, then reports to the app through
+     alert("BACCHUS_SELFTEST:" + json), which the app only accepts from this
+     bundled data: page. Then it triggers a popup and follows a tracking-tagged
+     link so the app can check the popup blocker and link-tag stripping. -->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Bacchus self-test</title>
+<style>
+  body{font:14px system-ui,sans-serif;margin:12px}
+  li{margin:3px 0} .pass{color:#1a7f37} .fail{color:#c0392b} .info{color:#666}
+</style></head>
+<body><h3>Bacchus self-test running…</h3><ol id="out"></ol>
+<script>
+'use strict';
+const started = performance.now();
+const results = [];
+const log = [];
+function note(msg) { log.push('+' + Math.round(performance.now() - started) + 'ms ' + msg); }
+window.addEventListener('error', (e) => note('uncaught: ' + e.message + ' @' + e.lineno));
+window.addEventListener('unhandledrejection', (e) => note('unhandled rejection: ' + e.reason));
+
+function add(group, id, name, status, detail) {
+  results.push({group, id, name, status, detail: String(detail)});
+  note(id + ' -> ' + status + ': ' + detail);
+  const li = document.createElement('li');
+  li.className = status;
+  li.textContent = (status === 'pass' ? '✓ ' : status === 'fail' ? '✗ ' : 'ℹ ') + name + ': ' + detail;
+  document.getElementById('out').appendChild(li);
+}
+// Runs one check; an exception becomes a failed result with the stack in the log.
+async function check(group, id, name, fn) {
+  const t0 = performance.now();
+  try {
+    const [status, detail] = await fn();
+    add(group, id, name, status, detail);
+  } catch (e) {
+    add(group, id, name, 'fail', 'error: ' + (e && e.message || e));
+    note(id + ' stack: ' + (e && e.stack || 'none'));
+  }
+  note(id + ' took ' + Math.round(performance.now() - t0) + 'ms');
+}
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const withTimeout = (p, ms) => Promise.race([p, sleep(ms).then(() => { throw new Error('timeout'); })]);
+const yes = (ok, detail) => [ok ? 'pass' : 'fail', detail];
+
+// ---------- Fingerprinting ----------
+const FP = 'Fingerprinting';
+async function fingerprinting() {
+  await check(FP, 'timezone', 'Timezone hidden (reports UTC)', () => {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const off = new Date().getTimezoneOffset();
+    return yes((tz === 'UTC' || tz === 'Etc/UTC') && off === 0, tz + ', offset ' + off);
+  });
+  await check(FP, 'date_string', 'Date strings show UTC', () => {
+    const s = new Date(0).toString();
+    return yes(/GMT\+0000|UTC/.test(s), s);
+  });
+  await check(FP, 'language', 'Language normalized to en-US', () =>
+    yes(navigator.languages.join(',') === 'en-US,en' && navigator.language === 'en-US',
+        navigator.language + ' / ' + navigator.languages.join(',')));
+  await check(FP, 'intl_locale', 'Intl locale normalized', () => {
+    const l = Intl.NumberFormat().resolvedOptions().locale;
+    return yes(l === 'en-US', l);
+  });
+  await check(FP, 'screen', 'Screen size = window size', () =>
+    yes(screen.width === innerWidth && screen.height === innerHeight,
+        screen.width + 'x' + screen.height + ' vs ' + innerWidth + 'x' + innerHeight));
+  await check(FP, 'outer', 'Outer window = inner window', () =>
+    yes(outerWidth === innerWidth && outerHeight === innerHeight,
+        outerWidth + 'x' + outerHeight + ' vs ' + innerWidth + 'x' + innerHeight));
+  await check(FP, 'avail', 'Available screen = screen', () =>
+    yes(screen.availWidth === screen.width && screen.availHeight === screen.height,
+        screen.availWidth + 'x' + screen.availHeight));
+  await check(FP, 'cores', 'CPU cores spoofed', () =>
+    yes(navigator.hardwareConcurrency <= 4, navigator.hardwareConcurrency + ' cores reported'));
+  await check(FP, 'plugins', 'No plugins / MIME types exposed', () =>
+    yes(navigator.plugins.length <= 5 && navigator.mimeTypes.length <= 2,
+        navigator.plugins.length + ' plugins, ' + navigator.mimeTypes.length + ' MIME types'));
+  await check(FP, 'canvas', 'Canvas reads protected', () => {
+    const c = document.createElement('canvas'); c.width = 64; c.height = 16;
+    const g = c.getContext('2d');
+    g.fillStyle = '#ff6600'; g.fillRect(0, 0, 64, 16);
+    g.fillStyle = '#006699'; g.font = '12px serif'; g.fillText('Bacchus', 2, 12);
+    const px = g.getImageData(0, 0, 64, 2).data;
+    let exact = 0;
+    for (let i = 0; i < px.length; i += 4) if (px[i] === 255 && px[i+1] === 102 && px[i+2] === 0) exact++;
+    const changed = exact !== px.length / 4 || c.toDataURL() !== c.toDataURL();
+    return yes(changed, changed ? 'reads are altered' : 'canvas reads back exactly');
+  });
+  await check(FP, 'webgl', 'WebGL renderer hidden', () => {
+    const gl = document.createElement('canvas').getContext('webgl');
+    if (!gl) return ['pass', 'WebGL unavailable'];
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const r = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+    return yes(!ext || /^Mozilla$|Generic/i.test(r), 'renderer: ' + r);
+  });
+  await check(FP, 'timers', 'Timer precision reduced', () => {
+    const deltas = new Set();
+    let last = performance.now();
+    const end = last + 300;
+    for (;;) {
+      const t = performance.now();
+      if (t !== last) { deltas.add(Math.round((t - last) * 1000) / 1000); last = t; }
+      if (t > end) break;
+    }
+    const min = Math.min(...deltas);
+    return [min >= 16 ? 'pass' : min >= 1 ? 'info' : 'fail', 'smallest step ' + min + ' ms'];
+  });
+  await check(FP, 'color_scheme', 'Color scheme not revealed', () => {
+    const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+    return yes(!dark, dark ? 'reports dark' : 'reports light (default)');
+  });
+  await check(FP, 'battery', 'Battery API unavailable', () =>
+    yes(typeof navigator.getBattery !== 'function', typeof navigator.getBattery));
+  await check(FP, 'netinfo', 'Network Information API unavailable', () =>
+    yes(!('connection' in navigator), 'navigator.connection ' + ('connection' in navigator ? 'present' : 'absent')));
+  await check(FP, 'media_devices', 'Media devices not listed', async () => {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return ['pass', 'API unavailable'];
+    const d = await navigator.mediaDevices.enumerateDevices();
+    const labeled = d.filter(x => x.label).length;
+    return yes(labeled === 0, d.length + ' devices, ' + labeled + ' with labels');
+  });
+  await check(FP, 'fonts', 'System fonts hidden', () => {
+    const probe = ['Roboto', 'Noto Sans', 'Droid Sans', 'Samsung Sans', 'Google Sans'];
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.font = '40px monospace'; const base = ctx.measureText('mmmmmmmmmmlli').width;
+    const seen = probe.filter(f => { ctx.font = `40px "${f}", monospace`; return ctx.measureText('mmmmmmmmmmlli').width !== base; });
+    return [seen.length <= 1 ? 'pass' : 'info', seen.length ? 'detectable: ' + seen.join(', ') : 'none detectable'];
+  });
+  await check(FP, 'ua', 'User agent', () => ['info', navigator.userAgent]);
+  await check(FP, 'platform', 'Platform', () => ['info', navigator.platform + ' / dpr ' + devicePixelRatio]);
+}
+
+// ---------- Privacy APIs ----------
+const PA = 'Privacy settings';
+async function privacyApis() {
+  await check(PA, 'gpc', 'Global Privacy Control sent', () =>
+    yes(navigator.globalPrivacyControl === true, 'navigator.globalPrivacyControl = ' + navigator.globalPrivacyControl));
+  await check(PA, 'beacon', 'Tracking beacons disabled', () =>
+    yes(typeof navigator.sendBeacon !== 'function', 'sendBeacon is ' + typeof navigator.sendBeacon));
+  await check(PA, 'push', 'Web push disabled', () =>
+    yes(!('PushManager' in window), 'PushManager ' + ('PushManager' in window ? 'present' : 'absent')));
+  await check(PA, 'clipboard', 'Clipboard not readable without a tap', async () => {
+    if (!navigator.clipboard || !navigator.clipboard.readText) return ['pass', 'clipboard read API unavailable'];
+    try { await withTimeout(navigator.clipboard.readText(), 2000); return ['fail', 'read succeeded']; }
+    catch (e) { return ['pass', 'refused: ' + e.message]; }
+  });
+  await check(PA, 'webrtc', 'WebRTC does not leak local IP', async () => {
+    if (typeof RTCPeerConnection !== 'function') return ['pass', 'WebRTC unavailable'];
+    const pc = new RTCPeerConnection({iceServers: []});
+    const cands = [];
+    pc.onicecandidate = (e) => { if (e.candidate) cands.push(e.candidate.candidate); };
+    pc.createDataChannel('x');
+    await pc.setLocalDescription(await pc.createOffer());
+    await sleep(2500);
+    pc.close();
+    cands.forEach(c => note('ice: ' + c));
+    const leaks = cands.filter(c => / typ host/.test(c) && !/\.local /.test(c));
+    return yes(leaks.length === 0, leaks.length ? 'local IP exposed: ' + leaks[0] : cands.length + ' candidates, no local IP');
+  });
+  await check(PA, 'storage_quota', 'Storage quota', async () => {
+    if (!navigator.storage || !navigator.storage.estimate) return ['info', 'unavailable'];
+    const e = await navigator.storage.estimate();
+    return ['info', Math.round(e.quota / 1048576) + ' MB quota'];
+  });
+}
+
+// ---------- Tracker blocking ----------
+const TB = 'Tracker blocking';
+const TRACKERS = [
+  ['Google Analytics', 'https://www.google-analytics.com/analytics.js'],
+  ['Google Tag Manager', 'https://www.googletagmanager.com/gtag/js?id=G-TEST'],
+  ['DoubleClick', 'https://securepubads.g.doubleclick.net/tag/js/gpt.js'],
+  ['Google ad services', 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js'],
+  ['Facebook pixel', 'https://connect.facebook.net/en_US/fbevents.js'],
+  ['Amazon ads', 'https://c.amazon-adsystem.com/aax2/apstag.js'],
+  ['Microsoft / Bing ads', 'https://bat.bing.com/bat.js'],
+  ['Twitter / X ads', 'https://static.ads-twitter.com/uwt.js'],
+  ['TikTok pixel', 'https://analytics.tiktok.com/i18n/pixel/events.js'],
+  ['LinkedIn insight', 'https://snap.licdn.com/li.lms-analytics/insight.min.js'],
+  ['Pinterest tag', 'https://s.pinimg.com/ct/core.js'],
+  ['Reddit pixel', 'https://www.redditstatic.com/ads/pixel.js'],
+  ['Yandex Metrica', 'https://mc.yandex.ru/metrika/tag.js'],
+  ['Hotjar', 'https://static.hotjar.com/c/hotjar-1.js'],
+  ['Scorecard Research', 'https://sb.scorecardresearch.com/beacon.js'],
+  ['Criteo', 'https://static.criteo.net/js/ld/publishertag.js'],
+  ['Taboola', 'https://cdn.taboola.com/libtrc/unip/loader.js'],
+  ['Outbrain', 'https://widgets.outbrain.com/outbrain.js'],
+  ['AppNexus / Xandr', 'https://acdn.adnxs.com/ast/ast.js'],
+  ['Quantcast', 'https://secure.quantserve.com/quant.js'],
+  ['Mixpanel', 'https://cdn.mxpnl.com/libs/mixpanel-2-latest.min.js'],
+  ['Segment', 'https://cdn.segment.com/analytics.js/v1/x/analytics.min.js'],
+  ['Cookie consent (OneTrust)', 'https://cdn.cookielaw.org/scripttemplates/otSDKStub.js'],
+];
+async function reachable(url) {
+  await withTimeout(fetch(url, {mode: 'no-cors', cache: 'no-store', credentials: 'omit'}), 8000);
+}
+async function trackers() {
+  let online = true;
+  await check(TB, 'control', 'Network works (control, should load)', async () => {
+    try { await reachable('https://example.com/'); return ['pass', 'example.com reachable']; }
+    catch (e) { online = false; return ['fail', 'example.com unreachable (' + e.message + '), tracker results below are not meaningful']; }
+  });
+  // Probe all trackers at once (each can take up to 8 s), report in order.
+  const outcomes = await Promise.all(TRACKERS.map(async ([name, url]) => {
+    try { await reachable(url); return ['fail', 'loaded ' + new URL(url).host]; }
+    catch (e) {
+      if (e.message === 'timeout') return ['info', 'no answer within 8 s'];
+      return [online ? 'pass' : 'info', 'blocked (' + e.message + ')'];
+    }
+  }));
+  TRACKERS.forEach(([name], i) => {
+    const id = 't_' + name.toLowerCase().replace(/[^a-z]+/g, '_');
+    add(TB, id, 'Blocks ' + name, outcomes[i][0], outcomes[i][1]);
+  });
+}
+
+// ---------- Popups (checked by the app) ----------
+function popup() {
+  note('opening popup without a user gesture');
+  const w = window.open('https://example.com/?bacchus_popup=1', '_blank');
+  note('window.open returned ' + (w ? 'a window' : 'null'));
+  return w;
+}
+
+async function run() {
+  note('ua ' + navigator.userAgent);
+  await fingerprinting();
+  await privacyApis();
+  await trackers();
+  const w = popup();
+  add('Popups', 'popup_js', 'Page did not get a popup window', w ? 'fail' : 'pass',
+      w ? 'window.open returned a window' : 'window.open returned null');
+  alert('BACCHUS_SELFTEST:' + JSON.stringify({results, log}));
+  await sleep(500);
+  // Cross-site link with tracking tags: the app checks what arrives.
+  location.href = 'https://example.com/?fbclid=bacchus&gclid=bacchus&utm_source=bacchus&mc_eid=bacchus&keep=1';
+}
+run().catch(e => alert('BACCHUS_SELFTEST:' + JSON.stringify({results, log: log.concat(['run failed: ' + e.stack])})));
+</script></body></html>

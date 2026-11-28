@@ -1,0 +1,1 @@
+Private browser that blocks ads and trackers, with an encrypted password vault

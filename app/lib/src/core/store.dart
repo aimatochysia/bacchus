@@ -1,0 +1,131 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+import 'package:flutter/services.dart';
+
+import 'native.dart';
+
+class Visit {
+  Visit(this.id, this.url, this.title, this.query, this.time);
+  final int id;
+  final String url;
+  final String title;
+  final String? query;
+  final DateTime time;
+
+  factory Visit.fromJson(Map<String, dynamic> j) => Visit(
+    j['id'] as int,
+    j['url'] as String,
+    j['title'] as String,
+    j['query'] as String?,
+    DateTime.fromMillisecondsSinceEpoch((j['time'] as int) * 1000),
+  );
+
+  String get label =>
+      query != null ? 'Startpage: $query' : (title.isEmpty ? url : title);
+}
+
+class Bookmark {
+  Bookmark(this.id, this.url, this.title, this.query);
+  final int id;
+  final String url;
+  final String title;
+  final String? query;
+
+  factory Bookmark.fromJson(Map<String, dynamic> j) => Bookmark(
+    j['id'] as int,
+    j['url'] as String,
+    j['title'] as String,
+    j['query'] as String?,
+  );
+
+  String get label =>
+      title.isNotEmpty ? title : (query != null ? 'Startpage: $query' : url);
+}
+
+/// Typed access to the encrypted store in the Rust core (history, bookmarks,
+/// settings, per-site settings). The store key comes from the Android
+/// Keystore (DeviceKeys.kt) and is handed straight to Rust.
+class Store {
+  Store(this._core);
+  final NativeCore _core;
+
+  /// Opens the store on the device. Returns null if the native core or the
+  /// Keystore isn't available (e.g. widget tests).
+  static Future<Store?> openOnDevice() async {
+    const keys = MethodChannel('bacchus/keys');
+    try {
+      final dir = await keys.invokeMethod<String>('filesDir');
+      final key = await keys.invokeMethod<String>('storeKey');
+      final core = NativeCore.load();
+      core.call('store.open', {'path': '$dir/bacchus-store.bin', 'key': key});
+      return Store(core);
+    } on Object {
+      return null;
+    }
+  }
+
+  /// Opens a store file with an explicit key (host tests).
+  static Store openWith(NativeCore core, String path, String keyHex) {
+    core.call('store.open', {'path': path, 'key': keyHex});
+    return Store(core);
+  }
+
+  int visit(String url, String title, {String? query}) =>
+      _core.call('store.visit', {'url': url, 'title': title, 'query': query})
+          as int;
+
+  List<Visit> history({String? search, int limit = 500}) =>
+      (_core.call('store.history', {'search': search, 'limit': limit}) as List)
+          .map((e) => Visit.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+
+  void deleteVisit(int id) => _core.call('store.delete_visit', {'id': id});
+  int pruneHistory(int days) =>
+      _core.call('store.prune_history', {'days': days}) as int;
+  void clearHistory() => _core.call('store.clear_history');
+
+  int addBookmark(String url, String title, {String? query}) => _core.call(
+    'store.add_bookmark',
+    {'url': url, 'title': title, 'query': query},
+  ) as int;
+  void renameBookmark(int id, String title) =>
+      _core.call('store.rename_bookmark', {'id': id, 'title': title});
+  void removeBookmark(int id) =>
+      _core.call('store.remove_bookmark', {'id': id});
+  List<Bookmark> bookmarks() => (_core.call('store.bookmarks') as List)
+      .map((e) => Bookmark.fromJson(Map<String, dynamic>.from(e as Map)))
+      .toList();
+  Bookmark? findBookmark(String url) {
+    final b = _core.call('store.find_bookmark', {'url': url});
+    return b == null
+        ? null
+        : Bookmark.fromJson(Map<String, dynamic>.from(b as Map));
+  }
+
+  void clearBookmarks() => _core.call('store.clear_bookmarks');
+  String exportBookmarksHtml() =>
+      _core.call('store.export_bookmarks_html') as String;
+  int importBookmarksHtml(String html) =>
+      _core.call('store.import_bookmarks_html', {'html': html}) as int;
+
+  Map<String, String> settings() =>
+      Map<String, String>.from(_core.call('store.settings') as Map);
+  void setSetting(String key, String? value) =>
+      _core.call('store.set_setting', {'key': key, 'value': value});
+
+  Map<String, dynamic> site(String site) => Map<String, dynamic>.from(
+    _core.call('store.site', {'site': site}) as Map,
+  );
+  Map<String, Map<String, dynamic>> sites() =>
+      (_core.call('store.sites') as Map).map(
+        (k, v) => MapEntry(k as String, Map<String, dynamic>.from(v as Map)),
+      );
+  void setSite(String site, Map<String, dynamic> settings) =>
+      _core.call('store.set_site', {'site': site, 'settings': settings});
+  void setPopupRule(String site, String rule) =>
+      _core.call('store.set_popup_rule', {'site': site, 'rule': rule});
+  void clearSites() => _core.call('store.clear_sites');
+  void wipe() => _core.call('store.wipe');
+}

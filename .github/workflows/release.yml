@@ -1,0 +1,154 @@
+name: Release
+
+# Run from the Actions tab: pick patch, minor or major. The workflow bumps the
+# latest vX.Y.Z tag, builds signed APKs, and publishes a GitHub Release with
+# SHA256SUMS signed by minisign. See docs/RELEASING.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of the version to bump
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  FLUTTER_VERSION: "3.50.1"
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Check signing secrets
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+        run: |
+          for v in ANDROID_KEYSTORE_B64 ANDROID_KEYSTORE_PASSWORD MINISIGN_SECRET_KEY; do
+            if [ -z "${!v}" ]; then echo "::error::Missing secret $v (see docs/RELEASING.md)"; exit 1; fi
+          done
+
+      - name: Compute next version
+        id: version
+        run: |
+          last=$(git tag -l 'v*.*.*' --sort=-v:refname | head -n1)
+          last=${last:-v0.0.0}
+          IFS=. read -r major minor patch <<< "${last#v}"
+          case "${{ inputs.bump }}" in
+            major) major=$((major+1)); minor=0; patch=0 ;;
+            minor) minor=$((minor+1)); patch=0 ;;
+            patch) patch=$((patch+1)) ;;
+          esac
+          if [ "$minor" -gt 99 ] || [ "$patch" -gt 99 ]; then echo "::error::minor/patch must stay below 100"; exit 1; fi
+          version="$major.$minor.$patch"
+          code=$((major*10000 + minor*100 + patch))
+          echo "Releasing v$version (versionCode $code), previous $last"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - name: Install cargo-ndk and minisign
+        run: |
+          cargo install cargo-ndk --locked
+          sudo apt-get update -q && sudo apt-get install -y -q minisign
+
+      - name: Rust tests
+        working-directory: core
+        run: cargo test --all
+
+      - name: Build Rust core for Android
+        working-directory: core
+        run: cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o ../app/android/app/src/main/jniLibs build --release -p bacchus-core
+
+      - name: wasm-bindgen version from Cargo.lock
+        id: wb
+        run: echo "version=$(grep -A1 'name = "wasm-bindgen"$' core/Cargo.lock | sed -n 2p | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.wb.outputs.version }}
+      - name: Build Shields extension (adblock-rust wasm + filter list snapshot)
+        run: |
+          rustup target add wasm32-unknown-unknown
+          tool/build_shields.sh
+      - name: Build Rust core for the host (Dart FFI tests)
+        working-directory: core
+        run: cargo build --release -p bacchus-core
+      - name: License lists up to date
+        run: python3 tool/third_party.py --check
+      - name: Build signed APKs
+        working-directory: app
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          flutter --disable-analytics
+          flutter pub get
+          flutter analyze
+          flutter test
+          mkdir -p ../dist
+          for pair in android-arm64:arm64-v8a android-arm:armeabi-v7a android-x64:x86_64; do
+            platform=${pair%%:*}; abi=${pair##*:}
+            BACCHUS_ABI=$abi flutter build apk --release --target-platform "$platform" \
+              --build-name "${{ steps.version.outputs.version }}" \
+              --build-number "${{ steps.version.outputs.code }}"
+            cp build/app/outputs/flutter-apk/app-release.apk "../dist/bacchus-${{ steps.version.outputs.version }}-$abi.apk"
+          done
+
+      - name: Verify APK signatures
+        run: |
+          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)/apksigner
+          for apk in dist/*.apk; do "$apksigner" verify --print-certs "$apk" | head -n3; done
+
+      - name: Checksums and minisign signature
+        working-directory: dist
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: |
+          sha256sum *.apk > SHA256SUMS
+          umask 077
+          # minisign needs the "untrusted comment:" line too; add one if only
+          # the key line was saved in the secret. Strip Windows line endings.
+          key=$(printf '%s' "$MINISIGN_SECRET_KEY" | tr -d '\r')
+          case "$key" in
+            "untrusted comment:"*) printf '%s\n' "$key" > "$RUNNER_TEMP/minisign.key" ;;
+            *) printf 'untrusted comment: minisign encrypted secret key\n%s\n' "$key" > "$RUNNER_TEMP/minisign.key" ;;
+          esac
+          echo "secret key file: $(wc -l < "$RUNNER_TEMP/minisign.key") lines, key line $(sed -n 2p "$RUNNER_TEMP/minisign.key" | wc -c) chars"
+          printf '%s\n' "$MINISIGN_PASSWORD" | minisign -S -s "$RUNNER_TEMP/minisign.key" -m SHA256SUMS \
+            -t "Bacchus v${{ steps.version.outputs.version }}"
+          rm -f "$RUNNER_TEMP/minisign.key"
+          cat SHA256SUMS
+
+      - name: Tag and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v${{ steps.version.outputs.version }}"
+          git tag "$tag"
+          git push origin "$tag"
+          gh release create "$tag" dist/* --title "Bacchus $tag" --generate-notes

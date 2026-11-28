@@ -1,0 +1,153 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+import 'package:flutter/foundation.dart';
+
+import 'core/store.dart';
+import 'search.dart';
+
+/// App settings, kept in the encrypted store (or only in memory when the
+/// store isn't available, e.g. in widget tests).
+class AppSettings extends ChangeNotifier {
+  AppSettings([this._store]) {
+    try {
+      _values.addAll(_store?.settings() ?? const {});
+    } on Object {
+      // A broken store must not stop the browser from starting.
+    }
+  }
+
+  final Store? _store;
+  final Map<String, String> _values = {};
+
+  /// Whether settings survive a restart (false without a store).
+  bool get persistent => _store != null;
+
+  String? _get(String key) => _values[key];
+
+  void _set(String key, String? value) {
+    if (value == null) {
+      _values.remove(key);
+    } else {
+      _values[key] = value;
+    }
+    try {
+      _store?.setSetting(key, value);
+    } on Object {
+      // Kept in memory for this session.
+    }
+    notifyListeners();
+  }
+
+  bool _bool(String key, bool def) => switch (_get(key)) {
+    'true' => true,
+    'false' => false,
+    _ => def,
+  };
+
+  /// First-run screens were shown (or skipped).
+  bool get onboarded => _bool('onboarded', false);
+  set onboarded(bool v) => _set('onboarded', '$v');
+
+  SearchEngine get searchEngine => SearchEngine.byName(_get('search_engine'));
+  set searchEngine(SearchEngine e) => _set('search_engine', e.name);
+
+  /// Startpage searches are sent as POST so the query is in no URL.
+  bool get startpagePost => _bool('startpage_post', true);
+  set startpagePost(bool v) => _set('startpage_post', '$v');
+
+  /// Record visited pages (normal tabs only; private tabs never are).
+  bool get saveHistory => _bool('save_history', true);
+  set saveHistory(bool v) => _set('save_history', '$v');
+
+  /// Keep search terms with the history entry of a results page.
+  bool get saveQueries => _bool('save_queries', true);
+  set saveQueries(bool v) => _set('save_queries', '$v');
+
+  /// Days of history to keep; 0 keeps everything.
+  int get historyDays => int.tryParse(_get('history_days') ?? '') ?? 90;
+  set historyDays(int v) => _set('history_days', '$v');
+
+  static const historyChoices = [1, 7, 30, 90, 365, 0];
+
+  /// Download the phishing/malware lists once a day.
+  bool get updateLists => _bool('update_lists', true);
+  set updateLists(bool v) => _set('update_lists', '$v');
+
+  DateTime? get listsUpdated {
+    final v = int.tryParse(_get('lists_updated') ?? '');
+    return v == null ? null : DateTime.fromMillisecondsSinceEpoch(v * 1000);
+  }
+
+  set listsUpdated(DateTime? t) => _set(
+    'lists_updated',
+    t == null ? null : '${t.millisecondsSinceEpoch ~/ 1000}',
+  );
+
+  bool get listsDue {
+    final t = listsUpdated;
+    return updateLists &&
+        (t == null || DateTime.now().difference(t) > const Duration(hours: 24));
+  }
+
+  /// Optional VirusTotal lookup of a download's hash (never the file). Off by
+  /// default; needs the user's own API key.
+  bool get virusTotal => _bool('virustotal', false) && virusTotalKey.isNotEmpty;
+  bool get virusTotalSwitch => _bool('virustotal', false);
+  set virusTotalSwitch(bool v) => _set('virustotal', '$v');
+  String get virusTotalKey => _get('virustotal_key') ?? '';
+  set virusTotalKey(String v) =>
+      _set('virustotal_key', v.trim().isEmpty ? null : v.trim());
+
+  /// Dark mode for web pages (Dark Reader), with its theme.
+  bool get darkPages => _bool('dark_pages', false);
+  set darkPages(bool v) => _set('dark_pages', '$v');
+  int get darkBrightness => int.tryParse(_get('dark_brightness') ?? '') ?? 100;
+  set darkBrightness(int v) => _set('dark_brightness', '$v');
+  int get darkContrast => int.tryParse(_get('dark_contrast') ?? '') ?? 100;
+  set darkContrast(int v) => _set('dark_contrast', '$v');
+  int get darkSepia => int.tryParse(_get('dark_sepia') ?? '') ?? 0;
+  set darkSepia(int v) => _set('dark_sepia', '$v');
+
+  /// Use the built-in Rust keyboard when no physical keyboard is connected.
+  bool get builtInKeyboard => _bool('builtin_keyboard', true);
+  set builtInKeyboard(bool v) => _set('builtin_keyboard', '$v');
+
+  /// App lock with PIN (and fingerprint), on by default.
+  bool get appLock => _bool('app_lock', true);
+  set appLock(bool v) => _set('app_lock', '$v');
+  String get appPinHash => _get('app_pin') ?? '';
+  set appPinHash(String v) => _set('app_pin', v.isEmpty ? null : v);
+  bool get appLockFingerprint => _bool('app_lock_fingerprint', true);
+  set appLockFingerprint(bool v) => _set('app_lock_fingerprint', '$v');
+
+  /// Lock again after being in the background this long.
+  Duration get appLockAfter =>
+      Duration(seconds: int.tryParse(_get('app_lock_after') ?? '') ?? 60);
+  set appLockAfter(Duration d) => _set('app_lock_after', '${d.inSeconds}');
+  static const appLockChoices = [0, 60, 300, 900, 3600];
+
+  /// Vault locks after this long without use.
+  Duration get vaultLockAfter =>
+      Duration(seconds: int.tryParse(_get('vault_lock_after') ?? '') ?? 300);
+  set vaultLockAfter(Duration d) => _set('vault_lock_after', '${d.inSeconds}');
+
+  /// Offer to save passwords typed into login forms.
+  bool get offerSavePasswords => _bool('offer_save_passwords', true);
+  set offerSavePasswords(bool v) => _set('offer_save_passwords', '$v');
+
+  /// Sites where saving was declined with "Never".
+  Set<String> get neverSave =>
+      (_get('never_save') ?? '').split('\n').where((e) => e.isNotEmpty).toSet();
+  void addNeverSave(String site) =>
+      _set('never_save', ({...neverSave, site}.toList()..sort()).join('\n'));
+  void removeNeverSave(String site) =>
+      _set('never_save', (neverSave..remove(site)).toList().join('\n'));
+
+  String get homeUrl => searchEngine.home;
+
+  /// URL to load for a search typed in the address bar.
+  String searchFor(String query) =>
+      searchUrl(searchEngine, query, startpagePost: startpagePost);
+}

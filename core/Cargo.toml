@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["vault", "keyboard", "store", "lists", "bacchus-core", "adblock-wasm"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2021"
+license = "MPL-2.0"
+publish = false
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

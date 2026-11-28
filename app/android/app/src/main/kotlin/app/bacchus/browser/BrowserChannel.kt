@@ -1,0 +1,489 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+package app.bacchus.browser
+
+import android.os.Build
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.util.UUID
+import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.Autocomplete
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoRuntime
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSession.PromptDelegate.AlertPrompt
+import org.mozilla.geckoview.GeckoSession.PromptDelegate.PopupPrompt
+import org.mozilla.geckoview.GeckoSession.PromptDelegate.PromptResponse
+import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.GeckoWebExecutor
+import android.content.res.Configuration
+import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import org.mozilla.geckoview.StorageController
+import org.mozilla.geckoview.WebRequest
+import org.mozilla.geckoview.WebResponse
+
+/**
+ * Tabs and the `bacchus/browser` method channel.
+ *
+ * Each tab is a GeckoSession. Private tabs use private mode plus their own
+ * `contextId`, so two private tabs never share cookies or storage
+ * (PLAN.md 3.6). Only the selected tab is attached to the on-screen GeckoView.
+ *
+ * Flutter → Kotlin: newTab, closeTab, selectTab, load, back, forward, reload,
+ * stop, deviceInfo. Kotlin → Flutter (all with a `tab` id): onPageStart,
+ * onPageStop, onProgress, onCanGoBack, onCanGoForward, onTitle,
+ * onPopupBlocked, onSelfTestReport, onAlert.
+ *
+ * Every popup and new-window request is denied here and reported to Flutter,
+ * which shows the Trust / Allow once / Deny / Block chip (PLAN.md 3.2).
+ *
+ * Every top-level http(s) load is first checked by Flutter (`checkLoad`)
+ * against the local phishing/malware lists; a denied load gets a warning page.
+ * Downloads go through [Downloads]. `fetch` downloads list updates through
+ * Gecko's own network stack (encrypted DNS, no cookies).
+ */
+class BrowserChannel(
+    messenger: BinaryMessenger,
+    private val runtime: GeckoRuntime,
+    runtimeContext: android.content.Context,
+) :
+    MethodChannel.MethodCallHandler {
+
+    private class Tab(val id: Int, val private: Boolean, val session: GeckoSession) {
+        var url: String? = null
+        var input: InputConnection? = null
+    }
+
+    /** Built-in (Rust) keyboard instead of the system one (PLAN.md 3.9). */
+    private var builtInKeyboard = true
+
+    private fun physicalKeyboard(): Boolean {
+        val c = appContext.resources.configuration
+        return c.keyboard != Configuration.KEYBOARD_NOKEYS && c.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
+    }
+
+    private fun useBuiltIn() = builtInKeyboard && !physicalKeyboard()
+
+    private val channel = MethodChannel(messenger, "bacchus/browser")
+    private val tabs = LinkedHashMap<Int, Tab>()
+    private var nextId = 1
+    private var selected: Int? = null
+    private var view: GeckoView? = null
+    private val appContext = runtimeContext
+    private val downloads = Downloads(runtimeContext) { m, a -> channel.invokeMethod(m, a) }
+    private val executor by lazy { GeckoWebExecutor(runtime) }
+    private val dark = DarkMode(runtime)
+    private val shields = Shields(runtime) { status -> channel.invokeMethod("onShieldsStatus", status) }
+
+    init {
+        channel.setMethodCallHandler(this)
+        shields.start()
+        dark.start()
+        // Saved logins come from the vault in the Rust core, through Flutter.
+        // Nothing is stored by Gecko itself.
+        runtime.autocompleteStorageDelegate = object : Autocomplete.StorageDelegate {
+            override fun onLoginFetch(domain: String): GeckoResult<Array<Autocomplete.LoginEntry>> {
+                val answer = GeckoResult<Array<Autocomplete.LoginEntry>>()
+                main.post {
+                    channel.invokeMethod(
+                        "loginFetch",
+                        mapOf("tab" to -1, "value" to domain),
+                        object : MethodChannel.Result {
+                            override fun success(result: Any?) {
+                                val list = (result as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }
+                                answer.complete(list.map(::loginEntry).toTypedArray())
+                            }
+
+                            override fun error(code: String, msg: String?, details: Any?) = answer.complete(emptyArray())
+                            override fun notImplemented() = answer.complete(emptyArray())
+                        },
+                    )
+                }
+                return answer
+            }
+        }
+    }
+
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun loginEntry(m: Map<*, *>): Autocomplete.LoginEntry =
+        Autocomplete.LoginEntry.Builder()
+            .guid(m["id"]?.toString())
+            .origin(m["origin"] as? String ?: "")
+            .formActionOrigin(m["origin"] as? String ?: "")
+            .username(m["username"] as? String ?: "")
+            .password(m["password"] as? String ?: "")
+            .build()
+
+    private fun newTab(private: Boolean): Tab {
+        val settings = GeckoSessionSettings.Builder()
+            .usePrivateMode(private)
+            .useTrackingProtection(true)
+        if (private) settings.contextId("private-" + UUID.randomUUID())
+        val session = GeckoSession(settings.build())
+        val tab = Tab(nextId++, private, session)
+        wire(tab)
+        shields.attach(session) { count -> emit(tab, "onBlocked", count) }
+        session.open(runtime)
+        tabs[tab.id] = tab
+        return tab
+    }
+
+    private fun wire(tab: Tab) {
+        val s = tab.session
+        // Text input: with the built-in keyboard, the system keyboard is never
+        // asked to show; Flutter draws the Rust keyboard and sends text back
+        // through an InputConnection, like an IME would.
+        val systemInput: GeckoSession.TextInputDelegate? = s.textInput.getDelegate()
+        s.textInput.setDelegate(object : GeckoSession.TextInputDelegate {
+            override fun restartInput(session: GeckoSession, reason: Int) {
+                tab.input = null
+                systemInput?.restartInput(session, reason)
+            }
+
+            override fun showSoftInput(session: GeckoSession) {
+                if (useBuiltIn()) {
+                    tab.input = session.textInput.onCreateInputConnection(EditorInfo())
+                    emit(tab, "onKeyboard", true)
+                } else {
+                    systemInput?.showSoftInput(session)
+                }
+            }
+
+            override fun hideSoftInput(session: GeckoSession) {
+                tab.input = null
+                emit(tab, "onKeyboard", false)
+                systemInput?.hideSoftInput(session)
+            }
+
+            override fun updateSelection(session: GeckoSession, selStart: Int, selEnd: Int, compositionStart: Int, compositionEnd: Int) {
+                systemInput?.updateSelection(session, selStart, selEnd, compositionStart, compositionEnd)
+            }
+
+            override fun updateExtractedText(
+                session: GeckoSession,
+                request: android.view.inputmethod.ExtractedTextRequest,
+                text: android.view.inputmethod.ExtractedText,
+            ) {
+                systemInput?.updateExtractedText(session, request, text)
+            }
+
+            override fun updateCursorAnchorInfo(session: GeckoSession, info: android.view.inputmethod.CursorAnchorInfo) {
+                systemInput?.updateCursorAnchorInfo(session, info)
+            }
+        })
+        s.progressDelegate = object : GeckoSession.ProgressDelegate {
+            override fun onPageStart(session: GeckoSession, url: String) {
+                tab.url = url
+                emit(tab, "onPageStart", url)
+            }
+
+            override fun onPageStop(session: GeckoSession, success: Boolean) =
+                emit(tab, "onPageStop", success)
+
+            override fun onProgressChange(session: GeckoSession, progress: Int) =
+                emit(tab, "onProgress", progress)
+        }
+        s.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) =
+                emit(tab, "onCanGoBack", canGoBack)
+
+            override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) =
+                emit(tab, "onCanGoForward", canGoForward)
+
+            // Top-level loads: Flutter checks them against the local lists.
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest,
+            ): GeckoResult<AllowOrDeny>? {
+                val uri = request.uri
+                if (!(uri.startsWith("http://") || uri.startsWith("https://"))) return null
+                val answer = GeckoResult<AllowOrDeny>()
+                channel.invokeMethod(
+                    "checkLoad",
+                    mapOf("tab" to tab.id, "value" to uri),
+                    object : MethodChannel.Result {
+                        override fun success(result: Any?) =
+                            answer.complete(if (result == false) AllowOrDeny.DENY else AllowOrDeny.ALLOW)
+
+                        // Never block browsing because the check itself failed.
+                        override fun error(code: String, msg: String?, details: Any?) =
+                            answer.complete(AllowOrDeny.ALLOW)
+
+                        override fun notImplemented() = answer.complete(AllowOrDeny.ALLOW)
+                    },
+                )
+                return answer
+            }
+
+            // window.open / target=_blank, including ones from a click.
+            override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
+                reportPopup(tab, uri)
+                return null
+            }
+        }
+        s.contentDelegate = object : GeckoSession.ContentDelegate {
+            override fun onTitleChange(session: GeckoSession, title: String?) =
+                emit(tab, "onTitle", title ?: "")
+
+            override fun onExternalResponse(session: GeckoSession, response: WebResponse) =
+                downloads.start(tab.id, tab.private, response)
+        }
+        s.promptDelegate = object : GeckoSession.PromptDelegate {
+            // Popups opened without a user gesture.
+            override fun onPopupPrompt(session: GeckoSession, prompt: PopupPrompt): GeckoResult<PromptResponse> {
+                reportPopup(tab, prompt.targetUri ?: "")
+                return GeckoResult.fromValue(prompt.confirm(AllowOrDeny.DENY))
+            }
+
+            // A login form was submitted: Flutter offers to save it in the vault.
+            override fun onLoginSave(
+                session: GeckoSession,
+                request: GeckoSession.PromptDelegate.AutocompleteRequest<Autocomplete.LoginSaveOption>,
+            ): GeckoResult<PromptResponse> {
+                request.options.firstOrNull()?.value?.let { l ->
+                    emit(
+                        tab,
+                        "onLoginSave",
+                        mapOf(
+                            "origin" to (l.origin.ifBlank { tab.url ?: "" }),
+                            "username" to (l.username ?: ""),
+                            "password" to (l.password ?: ""),
+                            "guid" to l.guid,
+                        ),
+                    )
+                }
+                return GeckoResult.fromValue(request.dismiss())
+            }
+
+            // Several saved logins fit: Flutter asks which one.
+            override fun onLoginSelect(
+                session: GeckoSession,
+                request: GeckoSession.PromptDelegate.AutocompleteRequest<Autocomplete.LoginSelectOption>,
+            ): GeckoResult<PromptResponse> {
+                val answer = GeckoResult<PromptResponse>()
+                val options = request.options.map { mapOf("guid" to it.value.guid, "username" to it.value.username) }
+                channel.invokeMethod(
+                    "loginSelect",
+                    mapOf("tab" to tab.id, "value" to options),
+                    object : MethodChannel.Result {
+                        override fun success(result: Any?) {
+                            val chosen = request.options.firstOrNull { it.value.guid == result?.toString() }
+                            answer.complete(if (chosen != null) request.confirm(chosen) else request.dismiss())
+                        }
+
+                        override fun error(code: String, msg: String?, details: Any?) = answer.complete(request.dismiss())
+                        override fun notImplemented() = answer.complete(request.dismiss())
+                    },
+                )
+                return answer
+            }
+
+            // The dev self-test page reports through alert(); only accepted
+            // from the bundled data: page, everything else is just dismissed.
+            override fun onAlertPrompt(session: GeckoSession, prompt: AlertPrompt): GeckoResult<PromptResponse> {
+                val msg = prompt.message ?: ""
+                if (msg.startsWith(SELFTEST_PREFIX) && tab.url?.startsWith("data:") == true) {
+                    emit(tab, "onSelfTestReport", msg.removePrefix(SELFTEST_PREFIX))
+                } else {
+                    emit(tab, "onAlert", msg)
+                }
+                return GeckoResult.fromValue(prompt.dismiss())
+            }
+        }
+    }
+
+    private fun reportPopup(tab: Tab, target: String) {
+        emit(tab, "onPopupBlocked", mapOf("opener" to (tab.url ?: ""), "target" to target))
+    }
+
+    private fun select(id: Int) {
+        val tab = tabs[id] ?: return
+        selected = id
+        view?.let { v ->
+            if (v.session !== tab.session) {
+                v.releaseSession()
+                v.setSession(tab.session)
+            }
+        }
+    }
+
+    fun attach(v: GeckoView) {
+        view = v
+        selected?.let { tabs[it] }?.let { v.setSession(it.session) }
+    }
+
+    fun detach(v: GeckoView) {
+        v.releaseSession()
+        if (view === v) view = null
+    }
+
+    fun close() {
+        downloads.discardAll()
+        channel.setMethodCallHandler(null)
+        view?.releaseSession()
+        tabs.values.forEach { it.session.close() }
+        tabs.clear()
+    }
+
+    private fun emit(tab: Tab, method: String, arg: Any?) {
+        channel.invokeMethod(method, mapOf("tab" to tab.id, "value" to arg))
+    }
+
+    private fun target(call: MethodCall): Tab? =
+        (call.argument<Int>("tab") ?: selected)?.let { tabs[it] }
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "newTab" -> {
+                val tab = newTab(call.argument<Boolean>("private") == true)
+                if (call.argument<Boolean>("select") != false) select(tab.id)
+                call.argument<String>("url")?.takeIf { it.isNotBlank() }?.let { tab.session.loadUri(it) }
+                result.success(tab.id)
+            }
+            "closeTab" -> {
+                val id = call.argument<Int>("tab")
+                val tab = id?.let { tabs.remove(it) }
+                if (tab != null) {
+                    if (view?.session === tab.session) view?.releaseSession()
+                    shields.detach(tab.session)
+                    tab.session.close()
+                    if (selected == id) selected = null
+                }
+                result.success(tab != null)
+            }
+            "selectTab" -> {
+                val id = call.argument<Int>("tab")
+                if (id == null || !tabs.containsKey(id)) {
+                    result.error("no_tab", "unknown tab $id", null)
+                } else {
+                    select(id)
+                    result.success(null)
+                }
+            }
+            "load" -> {
+                val url = call.argument<String>("url")
+                val tab = target(call)
+                when {
+                    url.isNullOrBlank() -> result.error("bad_args", "url required", null)
+                    tab == null -> result.error("no_tab", "no tab", null)
+                    else -> { tab.session.loadUri(url); result.success(null) }
+                }
+            }
+            "back" -> { target(call)?.session?.goBack(); result.success(null) }
+            "forward" -> { target(call)?.session?.goForward(); result.success(null) }
+            "reload" -> { target(call)?.session?.reload(); result.success(null) }
+            "stop" -> { target(call)?.session?.stop(); result.success(null) }
+            "downloadCancel" -> { call.argument<Int>("id")?.let(downloads::cancel); result.success(null) }
+            "downloadDiscard" -> { call.argument<Int>("id")?.let(downloads::discard); result.success(null) }
+            "fetch" -> fetch(call, result)
+            "shieldsConfig" -> {
+                shields.configure(
+                    call.argument<Boolean>("enabled") != false,
+                    call.argument<List<String>>("shieldsOff") ?: emptyList(),
+                )
+                result.success(null)
+            }
+            // Burn: close every tab and clear all web data (cookies, storage,
+            // cache, permissions, logins state). Flutter wipes its own data.
+            "burn" -> {
+                view?.releaseSession()
+                tabs.values.forEach { shields.detach(it.session); it.session.close() }
+                tabs.clear()
+                selected = null
+                downloads.discardAll()
+                runtime.storageController.clearData(StorageController.ClearFlags.ALL).accept(
+                    { result.success(true) },
+                    { e -> result.error("burn", e?.message, null) },
+                )
+            }
+            "forgetSite" -> {
+                val host = call.argument<String>("host") ?: return result.error("bad_args", "host", null)
+                runtime.storageController.clearDataFromBaseDomain(host, StorageController.ClearFlags.ALL).accept(
+                    { result.success(true) },
+                    { e -> result.error("forget", e?.message, null) },
+                )
+            }
+            "setBuiltInKeyboard" -> { builtInKeyboard = call.argument<Boolean>("on") != false; result.success(physicalKeyboard()) }
+            "kbCommit", "kbDelete", "kbEnter" -> {
+                val tab = target(call)
+                val ic = tab?.input ?: tab?.session?.textInput?.onCreateInputConnection(EditorInfo())?.also { tab.input = it }
+                if (ic == null) return result.success(false)
+                when (call.method) {
+                    "kbCommit" -> ic.commitText(call.argument<String>("text") ?: "", 1)
+                    "kbDelete" -> {
+                        val sel = ic.getSelectedText(0)
+                        if (!sel.isNullOrEmpty()) ic.commitText("", 1) else ic.deleteSurroundingTextInCodePoints(1, 0)
+                    }
+                    else -> {
+                        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+                        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+                    }
+                }
+                result.success(true)
+            }
+            "darkConfig" -> {
+                @Suppress("UNCHECKED_CAST")
+                dark.configure((call.arguments as? Map<String, Any?>) ?: emptyMap())
+                result.success(null)
+            }
+            "shieldsUpdate" -> { shields.update(); result.success(null) }
+            "shieldsStatus" -> { shields.requestStatus(); result.success(null) }
+            "deviceInfo" -> result.success(
+                mapOf(
+                    "android" to Build.VERSION.RELEASE,
+                    "sdk" to Build.VERSION.SDK_INT,
+                    "device" to "${Build.MANUFACTURER} ${Build.MODEL}",
+                    "abi" to (Build.SUPPORTED_ABIS.firstOrNull() ?: ""),
+                    "gecko" to org.mozilla.geckoview.BuildConfig.MOZ_APP_VERSION,
+                    "app" to BuildConfig.VERSION_NAME,
+                    "dark_connected" to dark.connected,
+                    "dark_error" to (dark.error ?: ""),
+                ),
+            )
+            else -> result.notImplemented()
+        }
+    }
+
+    /** GET through Gecko (no cookies). Returns {status, body} as text. */
+    private fun fetch(call: MethodCall, result: MethodChannel.Result) {
+        val url = call.argument<String>("url")
+        if (url.isNullOrBlank() || !url.startsWith("https://")) return result.error("bad_args", "https url required", null)
+        val max = call.argument<Int>("maxBytes") ?: (32 * 1024 * 1024)
+        val builder = WebRequest.Builder(url).method("GET")
+        call.argument<Map<String, String>>("headers")?.forEach { (k, v) -> builder.header(k, v) }
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        executor.fetch(builder.build(), GeckoWebExecutor.FETCH_FLAGS_ANONYMOUS).accept({ resp ->
+            val response = resp ?: return@accept result.error("fetch", "no response", null)
+            Thread {
+                try {
+                    val bytes = response.body?.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            if (out.size() > max) throw IllegalStateException("response larger than $max bytes")
+                        }
+                        out.toByteArray()
+                    } ?: ByteArray(0)
+                    val body = bytes.toString(Charsets.UTF_8)
+                    main.post { result.success(mapOf("status" to response.statusCode, "body" to body)) }
+                } catch (e: Exception) {
+                    main.post { result.error("fetch", e.message, null) }
+                }
+            }.start()
+        }, { e -> result.error("fetch", e?.message ?: "failed", null) })
+    }
+
+    companion object {
+        const val SELFTEST_PREFIX = "BACCHUS_SELFTEST:"
+    }
+}

@@ -1,0 +1,40 @@
+name: GeckoView update check
+
+# GeckoView carries Firefox's security fixes, so Bacchus should follow its
+# releases closely (docs/PLAN.md, M5). Once a week this compares the version in
+# app/android/app/build.gradle.kts with the newest release on Mozilla's maven
+# and opens an issue when there is a newer one.
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Compare versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current=$(grep -o 'org.mozilla.geckoview:geckoview:[0-9.]*' app/android/app/build.gradle.kts | cut -d: -f3)
+          latest=$(curl -fsSL https://maven.mozilla.org/maven2/org/mozilla/geckoview/geckoview/maven-metadata.xml \
+            | grep -o '<version>[0-9.]*</version>' | sed 's/<[^>]*>//g' | sort -V | tail -n1)
+          echo "current $current, latest $latest"
+          if [ -z "$current" ] || [ -z "$latest" ]; then echo "::error::could not read versions"; exit 1; fi
+          if [ "$current" = "$latest" ] || [ "$(printf '%s\n%s\n' "$current" "$latest" | sort -V | tail -n1)" = "$current" ]; then
+            echo "Up to date"; exit 0
+          fi
+          title="Update GeckoView to $latest"
+          if gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number' | grep -q .; then
+            echo "Issue already open"; exit 0
+          fi
+          gh issue create --title "$title" --body "GeckoView $latest is out (Bacchus uses $current). GeckoView releases include Firefox security fixes.
+
+          To update: change the version in \`app/android/app/build.gradle.kts\`, check CI, install the dev APK and run the privacy self-test, then run the Release workflow."

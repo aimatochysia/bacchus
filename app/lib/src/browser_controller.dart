@@ -1,0 +1,320 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+/// A popup or new-tab request the engine blocked and reported to us.
+class PopupRequest {
+  PopupRequest(this.tab, this.opener, this.target);
+  final int tab;
+  final String opener;
+  final String target;
+}
+
+/// State of one tab, mirrored from the engine.
+class TabState {
+  TabState(this.id, {required this.private});
+  final int id;
+  final bool private;
+  String url = '';
+  String title = '';
+  int progress = 0;
+  bool loading = false;
+  bool canGoBack = false;
+  bool canGoForward = false;
+
+  /// A page input has focus and wants the built-in keyboard.
+  bool keyboard = false;
+
+  /// Requests Shields blocked on the current page.
+  int blocked = 0;
+
+  /// Search query sent with the next Startpage load (POST search), so the
+  /// history entry can show it even though the URL doesn't.
+  String? pendingQuery;
+
+  /// Query of the Startpage results page currently shown, if any.
+  String? query;
+
+  String get label =>
+      title.isNotEmpty ? title : (url.isEmpty ? 'New tab' : url);
+}
+
+/// Dart side of the `bacchus/browser` channel (BrowserChannel.kt): tabs and
+/// navigation. Getters like [url] refer to the selected tab.
+class BrowserController extends ChangeNotifier {
+  BrowserController({MethodChannel? channel})
+    : _channel = channel ?? const MethodChannel('bacchus/browser') {
+    _channel.setMethodCallHandler(_onEvent);
+  }
+
+  final MethodChannel _channel;
+  final Map<int, TabState> _tabs = {};
+  int? _activeId;
+
+  List<TabState> get tabs => _tabs.values.toList();
+  TabState? get active => _activeId == null ? null : _tabs[_activeId];
+  TabState? tab(int id) => _tabs[id];
+
+  String get url => active?.url ?? '';
+  String get title => active?.title ?? '';
+  int get progress => active?.progress ?? 0;
+  bool get loading => active?.loading ?? false;
+  bool get canGoBack => active?.canGoBack ?? false;
+  bool get canGoForward => active?.canGoForward ?? false;
+
+  /// Called for every popup the engine blocked.
+  void Function(PopupRequest request)? onPopup;
+
+  /// Called when a tab starts loading a page.
+  void Function(TabState tab)? onPageStarted;
+
+  /// Called when a tab finished loading a page (for history).
+  void Function(TabState tab)? onPageLoaded;
+
+  /// Raw report from the dev self-test page (JSON).
+  void Function(String json)? onSelfTestReport;
+
+  /// Every engine event, for the self-test debug log.
+  void Function(String event, Object? arg)? onEvent;
+
+  /// Asked before every top-level http(s) load; return false to block it.
+  Future<bool> Function(int tab, String url)? onCheckLoad;
+
+  /// Saved logins for a domain, for autofill (from the vault).
+  Future<List<Map<String, Object?>>> Function(String domain)? onLoginFetch;
+
+  /// Several logins fit a form: return the chosen guid, or null.
+  Future<String?> Function(int tab, List<Map<String, dynamic>> options)?
+  onLoginSelect;
+
+  /// A login form was submitted with these credentials.
+  void Function(int tab, Map<String, dynamic> login)? onLoginSave;
+
+  /// Status reports from the Shields extension.
+  void Function(Map<String, dynamic> status)? onShieldsStatus;
+
+  /// Download events (onDownloadStart/Progress/Done/Failed) with their data.
+  void Function(String event, Map<String, dynamic> data)? onDownload;
+
+  Future<int> newTab({
+    bool private = false,
+    String? url,
+    bool select = true,
+  }) async {
+    final id = await _channel.invokeMethod<int>('newTab', {
+      'private': private,
+      'url': url,
+      'select': select,
+    });
+    final t = TabState(id!, private: private);
+    if (url != null) t.url = url;
+    _tabs[id] = t;
+    if (select) _activeId = id;
+    notifyListeners();
+    return id;
+  }
+
+  Future<void> closeTab(int id) async {
+    await _channel.invokeMethod('closeTab', {'tab': id});
+    final closed = _tabs.remove(id);
+    if (_activeId == id) {
+      // Prefer another tab of the same kind, else any tab.
+      final same = _tabs.values.where((t) => t.private == closed?.private);
+      final next = same.isNotEmpty
+          ? same.last
+          : (_tabs.isEmpty ? null : _tabs.values.last);
+      _activeId = null;
+      if (next != null) await selectTab(next.id);
+    }
+    notifyListeners();
+  }
+
+  Future<void> selectTab(int id) async {
+    await _channel.invokeMethod('selectTab', {'tab': id});
+    _activeId = id;
+    notifyListeners();
+  }
+
+  /// Loads [url] in [tab] (default: selected tab). [query] marks a search, so
+  /// history can show it.
+  Future<void> load(String url, {int? tab, String? query}) {
+    final t = _tabs[tab ?? _activeId];
+    t?.pendingQuery = query;
+    return _channel.invokeMethod('load', {'tab': tab ?? _activeId, 'url': url});
+  }
+
+  Future<void> back() => _channel.invokeMethod('back', {'tab': _activeId});
+  Future<void> forward() =>
+      _channel.invokeMethod('forward', {'tab': _activeId});
+  Future<void> reload() => _channel.invokeMethod('reload', {'tab': _activeId});
+  Future<void> stop() => _channel.invokeMethod('stop', {'tab': _activeId});
+
+  Future<void> shieldsConfig({
+    required bool enabled,
+    required List<String> shieldsOff,
+  }) => _channel.invokeMethod('shieldsConfig', {
+    'enabled': enabled,
+    'shieldsOff': shieldsOff,
+  });
+
+  /// Closes every tab and clears all web data in the engine.
+  Future<void> burn() async {
+    await _channel.invokeMethod('burn');
+    _tabs.clear();
+    _activeId = null;
+    notifyListeners();
+  }
+
+  /// Clears cookies, storage and cache of one site (base domain).
+  Future<void> forgetSite(String host) =>
+      _channel.invokeMethod('forgetSite', {'host': host});
+
+  /// Returns true if a physical keyboard is connected.
+  Future<bool> setBuiltInKeyboard(bool on) async =>
+      await _channel.invokeMethod<bool>('setBuiltInKeyboard', {'on': on}) ??
+      false;
+  Future<void> kbCommit(String text) =>
+      _channel.invokeMethod('kbCommit', {'tab': _activeId, 'text': text});
+  Future<void> kbDelete() =>
+      _channel.invokeMethod('kbDelete', {'tab': _activeId});
+  Future<void> kbEnter() =>
+      _channel.invokeMethod('kbEnter', {'tab': _activeId});
+
+  /// Hides the built-in keyboard for the page without blurring the input.
+  void hidePageKeyboard() {
+    active?.keyboard = false;
+    notifyListeners();
+  }
+
+  Future<void> darkConfig(Map<String, Object?> config) =>
+      _channel.invokeMethod('darkConfig', config);
+  Future<void> shieldsUpdate() => _channel.invokeMethod('shieldsUpdate');
+  Future<void> shieldsStatus() => _channel.invokeMethod('shieldsStatus');
+
+  Future<void> downloadCancel(int id) =>
+      _channel.invokeMethod('downloadCancel', {'id': id});
+  Future<void> downloadDiscard(int id) =>
+      _channel.invokeMethod('downloadDiscard', {'id': id});
+
+  /// GET [url] through Gecko's network stack (encrypted DNS, no cookies).
+  Future<({int status, String body})> fetch(
+    String url, {
+    Map<String, String>? headers,
+    int? maxBytes,
+  }) async {
+    final m = await _channel.invokeMethod<Map>('fetch', {
+      'url': url,
+      'headers': headers,
+      'maxBytes': maxBytes,
+    });
+    return (status: m!['status'] as int, body: m['body'] as String);
+  }
+
+  Future<Map<String, Object?>> deviceInfo() async {
+    final m = await _channel.invokeMethod<Map>('deviceInfo');
+    return Map<String, Object?>.from(m ?? const {});
+  }
+
+  Future<Object?> _onEvent(MethodCall call) async {
+    final args = Map<String, dynamic>.from(call.arguments as Map);
+    if (call.method.startsWith('onDownload')) {
+      onEvent?.call(call.method, args);
+      onDownload?.call(call.method, args);
+      return null;
+    }
+    if (call.method == 'onShieldsStatus') {
+      onEvent?.call(call.method, args);
+      onShieldsStatus?.call(args);
+      return null;
+    }
+    if (call.method == 'loginFetch') {
+      try {
+        return await onLoginFetch?.call(args['value'] as String) ?? const [];
+      } on Object {
+        return const [];
+      }
+    }
+    if (call.method == 'loginSelect') {
+      final opts = (args['value'] as List)
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+      try {
+        return await onLoginSelect?.call(args['tab'] as int, opts);
+      } on Object {
+        return null;
+      }
+    }
+    if (call.method == 'onLoginSave') {
+      onLoginSave?.call(
+        args['tab'] as int,
+        Map<String, dynamic>.from(args['value'] as Map),
+      );
+      return null;
+    }
+    if (call.method == 'checkLoad') {
+      final check = onCheckLoad;
+      if (check == null) return true;
+      try {
+        return await check(args['tab'] as int, args['value'] as String);
+      } on Object {
+        return true;
+      }
+    }
+    final id = args['tab'] as int;
+    final value = args['value'];
+    if (call.method != 'onSelfTestReport') onEvent?.call(call.method, value);
+    final t = _tabs[id];
+    if (t == null) return null;
+    switch (call.method) {
+      case 'onSelfTestReport':
+        onSelfTestReport?.call(value as String);
+        return null;
+      case 'onAlert':
+        return null;
+      case 'onPageStart':
+        t.url = value as String;
+        t.loading = true;
+        if (Uri.tryParse(t.url)?.host == 'www.startpage.com' &&
+            t.url.contains('/sp/search')) {
+          if (t.pendingQuery != null) t.query = t.pendingQuery;
+        } else if (!t.url.startsWith('data:')) {
+          t.query = null;
+        }
+        if (!t.url.startsWith('data:')) t.pendingQuery = null;
+        t.blocked = 0;
+        onPageStarted?.call(t);
+      case 'onPageStop':
+        t.loading = false;
+        onPageLoaded?.call(t);
+      case 'onProgress':
+        t.progress = value as int;
+      case 'onCanGoBack':
+        t.canGoBack = value as bool;
+      case 'onCanGoForward':
+        t.canGoForward = value as bool;
+      case 'onKeyboard':
+        t.keyboard = value as bool;
+      case 'onBlocked':
+        t.blocked = value as int;
+      case 'onTitle':
+        t.title = value as String;
+      case 'onPopupBlocked':
+        final m = Map<String, dynamic>.from(value as Map);
+        onPopup?.call(
+          PopupRequest(id, m['opener'] as String, m['target'] as String),
+        );
+        return null;
+    }
+    notifyListeners();
+    return null;
+  }
+
+  @override
+  void dispose() {
+    _channel.setMethodCallHandler(null);
+    super.dispose();
+  }
+}

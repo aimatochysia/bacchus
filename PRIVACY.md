@@ -1,0 +1,60 @@
+# Bacchus privacy policy
+
+**Short version: Bacchus collects nothing.** There are no accounts, no analytics, no
+telemetry, no crash reports and no ads. The developers have no server that receives
+anything from the app.
+
+## What stays on your phone
+
+| Data | Where | Protection |
+|---|---|---|
+| History, saved searches, bookmarks, site settings, app settings | App storage | Encrypted (XChaCha20-Poly1305) with a key held in the Android Keystore |
+| Passwords | Vault file in app storage | Encrypted with your master password (Argon2id + XChaCha20-Poly1305). Fingerprint unlock keeps a copy of the vault key wrapped by a Keystore key that needs your fingerprint. |
+| App lock PIN | App storage | Only a salted Argon2id hash |
+| Cookies, site storage, cache | Browser engine storage | Cookies are isolated per site. Private tabs keep nothing after they close. The disk cache is off. |
+| Downloads | Your Downloads folder, once you save them | Checked on the phone before saving |
+
+Android's app backup is turned off, so none of this is copied to Google's cloud. "Burn"
+deletes all of it except the vault and bookmarks, which are deleted only when you tick them.
+Uninstalling the app deletes everything.
+
+## Connections Bacchus makes on its own
+
+Apart from the sites you open, Bacchus only connects to:
+
+| Connection | When | What is sent |
+|---|---|---|
+| Filter lists (easylist.to, ublockorigin.github.io, secure.fanboy.co.nz, filters.adtidy.org, pgl.yoyo.org) | Every 4 days, or when you tap Update | A plain download request, no cookies |
+| Safety lists (urlhaus.abuse.ch, bazaar.abuse.ch, phishing.army) | Once a day (on by default, can be turned off in Settings) | A plain download request, no cookies |
+| Encrypted DNS (Quad9, dns.quad9.net) | For every site name looked up | The site name, encrypted. Quad9 is a non-profit that does not log IP addresses. |
+| VirusTotal | **Off by default.** Only after you turn it on and add your own API key | The SHA-256 hash of a downloaded file, never the file |
+
+Bacchus never checks the pages you visit against an online service. Google Safe
+Browsing is turned off; the phishing and malware lists are checked on the phone.
+
+The GeckoView engine can also make its own security connections, such as certificate
+revocation checks, which contact the certificate's issuer. These carry no history or
+identifiers from Bacchus.
+
+## Search
+
+Startpage is the default search engine. Searches are sent as a form, so the words you
+search for are not in any URL or Referer header. Startpage's, DuckDuckGo's, Brave's and
+Mojeek's own privacy policies apply to the searches you send them. Your searches are also
+kept in your encrypted history on the phone; you can turn this off in Settings.
+
+## Permissions
+
+| Permission | Why |
+|---|---|
+| Internet | To load web pages |
+| Biometric | Fingerprint unlock of the app and the vault |
+
+Bacchus does not ask for camera, microphone, location or storage permissions, so sites can't use them either.
+
+## Changes
+
+Changes to this policy are made in this file in the public repository, so its history
+shows every change.
+
+Contact: open an issue at https://github.com/aimatochysia/bacchus/issues.

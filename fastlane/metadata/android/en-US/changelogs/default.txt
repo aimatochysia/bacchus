@@ -1,0 +1,1 @@
+First release: ad and tracker blocking, password vault, app lock, dark mode, burn button, built-in keyboard, privacy self-test.

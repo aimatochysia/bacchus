@@ -1,0 +1,36 @@
+<p>Bacchus is a private web browser built on Mozilla GeckoView. It collects nothing: no telemetry, no accounts, no crash reports.</p>
+
+<p><b>Blocks ads and trackers</b></p>
+<ul>
+<li>Built-in ad and tracker blocking with Brave's adblock-rust engine and the EasyList, EasyPrivacy and uBlock filter lists</li>
+<li>Cookie banners rejected automatically, tracking parameters removed from links</li>
+<li>Strict tracking protection, cookies isolated per site, HTTPS-only, Global Privacy Control</li>
+<li>Strict fingerprinting protection, which you can relax for a single site</li>
+<li>Encrypted DNS (Quad9) for every lookup</li>
+<li>Popups held until you allow them: trust a site, allow once, deny or block</li>
+</ul>
+
+<p><b>Keeps you safe without sending your browsing anywhere</b></p>
+<ul>
+<li>Phishing and malware lists checked on the phone, not online</li>
+<li>Downloads checked against known malware before you save them</li>
+</ul>
+
+<p><b>Your data stays yours</b></p>
+<ul>
+<li>Password vault encrypted with your master password (Argon2id, XChaCha20-Poly1305), fingerprint unlock, autofill, encrypted export</li>
+<li>History, bookmarks and searches encrypted on the device</li>
+<li>App lock with PIN or fingerprint</li>
+<li>Private tabs, each isolated from the others</li>
+<li>Burn button: clears everything in one tap</li>
+<li>Built-in keyboard so typed text doesn't go through a third-party keyboard app</li>
+</ul>
+
+<p><b>Also</b></p>
+<ul>
+<li>Dark mode for every site (Dark Reader), per site on or off</li>
+<li>Startpage search by default, sent as a form so searches never appear in URLs</li>
+<li>Built-in privacy self-test with an exportable debug log</li>
+</ul>
+
+<p>Bacchus is free software under the Mozilla Public License 2.0. It is not Firefox and is not made by Mozilla.</p>
