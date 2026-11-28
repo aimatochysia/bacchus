@@ -341,11 +341,27 @@ Extras: "Burn on exit" setting, and per-site "Forget this site" in the shields p
     the query as an **HTTP POST** (Startpage supports this), so the search terms never
     appear in the URL. That keeps them out of the Referer header sent to result sites
     and out of Gecko's session history.
+  - **Keeping searches in history anyway.** Because the URL is always
+    `startpage.com/sp/search`, a plain history entry wouldn't say what you searched.
+    Bacchus records the query itself instead:
+    - Searches typed in the Bacchus URL bar: the app already knows the text, so it saves
+      a history entry "Startpage: christmas cake" with the query attached.
+    - Searches typed in Startpage's own search box on the results page: the
+      `bacchus-shields` extension reads the `query` field of the POST form to
+      `startpage.com/sp/search` (`webRequest` `requestBody`) and passes it to the app.
+    - Opening that history entry (or a bookmark of it) re-runs the search as a POST, so
+      it behaves like the original page.
+    - These queries are stored only in the encrypted history database (section 3.7),
+      never in a URL. A setting "Save search queries in history" (on by default) turns
+      this off.
+  - Optional "Use search URLs (GET)" setting for people who want shareable
+    `?query=` links, off by default.
   - Search suggestions are **off** by default (they send each keystroke to the engine).
   - Startpage's own settings (dark theme, family filter, etc.) are saved as a Startpage
     cookie; Bacchus keeps that one cookie through a burn only if the user chooses.
 - **Bookmarks and history, encrypted locally** (see section 3.7).
-- Downloads via GeckoView's download handling into the user-selected folder.
+- Downloads via GeckoView's download handling into the user-selected folder, with
+  safety checks (section 3.8).
 
 ### 3.7 Encrypted history and bookmarks; phishing protection
 
@@ -358,9 +374,8 @@ encrypted with **SQLCipher** (AES-256, whole-file encryption), separate from the
   or from a backup.
 - Optional "Lock history and bookmarks with the vault": the key is wrapped by the vault
   key instead, so they need the master password or biometrics, like passwords.
-- History settings: keep for N days / until burn / never record. "Don't save search
-  queries in history" is on by default (the Startpage POST already keeps them out of URLs;
-  this also drops the result page entry).
+- History settings: keep for N days / until burn / never record. Search queries are
+  saved as described in section 3.6 (on by default, can be turned off).
 - Bookmarks are **not** removed by the burn button unless that checkbox is ticked (same
   pattern as the vault, decided). History is.
 - Export bookmarks as standard HTML bookmarks file; import from Firefox / Chrome HTML.
@@ -374,6 +389,33 @@ the Phishing URL Blocklist. Every check happens on the device; nothing is sent a
 Matches show a full-page warning with "Go back" / "Continue anyway". This is weaker than
 Safe Browsing against brand-new phishing sites, which is the tradeoff for not asking
 Google about URLs.
+
+### 3.8 Download safety (virus checks)
+
+Constraint: nothing about your files leaves the phone unless you tap a button. Full
+antivirus engines (e.g. ClamAV) are too heavy for a phone (hundreds of MB of signatures
+in RAM) and add little for typical downloads, so the plan is layered local checks:
+
+1. **Before download, check the URL locally.** The malware blocklists from section 3.7
+   plus abuse.ch **URLhaus** (a public, downloadable list of URLs currently serving
+   malware) are checked in adblock-rust. A match shows "This file is known malware" with
+   Cancel / Download anyway.
+2. **After download, check the file hash locally.** Bacchus computes the file's SHA-256
+   and looks it up in a local copy of abuse.ch **MalwareBazaar**'s recent-malware hash
+   list (downloadable as a dump, updated with the filter lists). This catches known
+   malware samples exactly; it cannot catch new or modified ones.
+3. **File-type warnings.** APKs, scripts, Office files with macros (`.docm`, `.xlsm`),
+   archives containing executables, and files whose real type doesn't match the extension
+   (checked by magic bytes) get a clear warning before opening. APK installs always go
+   through Android's own installer prompt.
+4. **Optional manual check: "Check with VirusTotal".** A button on a finished download
+   sends **only the SHA-256 hash** (not the file) to VirusTotal's API and shows how many
+   of ~70 antivirus engines flagged it. This needs your own free VirusTotal API key
+   (entered in Settings) and is never automatic. Uploading the file itself is not offered,
+   since uploaded files become visible to VirusTotal's paying users.
+
+Android also scans installed APKs with Play Protect if the phone has Google Play
+services; Bacchus neither depends on nor disables that.
 
 ---
 
@@ -427,9 +469,9 @@ bacchus/
 | uBlock Origin filter lists | GPLv3 | Same: download at runtime; bundle only with license text. |
 | Flutter, flutter_rust_bridge, RustCrypto crates | BSD-3 / MIT / Apache-2.0 | Permissive, notices only. |
 
-**Proposed Bacchus license: MPL-2.0**, matching GeckoView and adblock-rust, so the whole
-project has one consistent, F-Droid-friendly license while still allowing permissive
-dependencies. GPLv3 is the alternative if you want stronger copyleft (Q9).
+**Bacchus license: MPL-2.0** (decided, see `LICENSE`), matching GeckoView and
+adblock-rust. Anyone may use, modify and redistribute Bacchus; changes to Bacchus's own
+files must stay open under MPL-2.0. abuse.ch data (URLhaus, MalwareBazaar) is CC0.
 
 Branding: we must not use Firefox or Mozilla trademarks (name, logo) in the app. "Built on
 Mozilla GeckoView" in About is fine.
@@ -450,7 +492,8 @@ Mozilla GeckoView" in About is fine.
 - Single GeckoRuntime with hardened prefs, telemetry off.
 - Tabs (normal + private), URL bar, Startpage search via POST, back/forward/reload,
   downloads.
-- Encrypted history and bookmarks (SQLCipher + Keystore).
+- Encrypted history and bookmarks (SQLCipher + Keystore), with saved Startpage queries.
+- Download safety: URLhaus URL check, local MalwareBazaar hash check, file-type warnings.
 - Settings screen skeleton, `sitesettings` store.
 - CI: build APK, Rust + Flutter tests, tracker/dependency check.
 
@@ -484,13 +527,14 @@ Mozilla GeckoView" in About is fine.
 
 ## 8. Open questions
 
-1. ~~**Platforms.**~~ **Decided: Android only.** (README should be updated to say so.)
+1. ~~**Platforms.**~~ **Decided: Android only.**
 2. **Flutter vs native UI.** Keep Flutter if the M0 spike shows smooth scrolling and
    correct keyboard handling; otherwise go native Kotlin/Compose for the browser screen.
    OK to decide based on the spike?
 3. **Adblock placement.** WASM-in-extension vs native Rust, decided by M0 measurements.
 4. ~~**Safe Browsing.**~~ **Decided: always off**, replaced by local blocklists
-   (section 3.7). Default search engine is Startpage.
+   (section 3.7). Default search engine is Startpage, with queries kept in encrypted
+   local history (section 3.6).
 5. **Fingerprinting.** Gecko's `resistFingerprinting` is strongest but breaks some sites
    (time zone, canvas, window size). Use the lighter fingerprinting protection by
    default and offer "strict" as an option?
@@ -501,5 +545,7 @@ Mozilla GeckoView" in About is fine.
    (e.g. uBlock Origin), or keep Bacchus closed to built-ins only?
 8. ~~**Burn scope.**~~ **Decided: the vault (and bookmarks) are only deleted when their
    checkbox is ticked.**
-9. **License.** MPL-2.0 (recommended) or GPLv3?
-10. **Name/branding and app id.** `app.bacchus.browser`? Icon?
+9. ~~**License.**~~ **Decided: MPL-2.0.**
+10. **VirusTotal button.** Keep the optional hash-only check (needs your own API key),
+    or drop it to stay 100% offline?
+11. **Name/branding and app id.** `app.bacchus.browser`? Icon?
