@@ -92,6 +92,36 @@ class AppSettings extends ChangeNotifier {
   String get virusTotalKey => _get('virustotal_key') ?? '';
   set virusTotalKey(String v) => _set('virustotal_key', v.trim().isEmpty ? null : v.trim());
 
+  /// App lock with PIN (and fingerprint), on by default.
+  bool get appLock => _bool('app_lock', true);
+  set appLock(bool v) => _set('app_lock', '$v');
+  String get appPinHash => _get('app_pin') ?? '';
+  set appPinHash(String v) => _set('app_pin', v.isEmpty ? null : v);
+  bool get appLockFingerprint => _bool('app_lock_fingerprint', true);
+  set appLockFingerprint(bool v) => _set('app_lock_fingerprint', '$v');
+
+  /// Lock again after being in the background this long.
+  Duration get appLockAfter => Duration(seconds: int.tryParse(_get('app_lock_after') ?? '') ?? 60);
+  set appLockAfter(Duration d) => _set('app_lock_after', '${d.inSeconds}');
+  static const appLockChoices = [0, 60, 300, 900, 3600];
+
+  /// Vault locks after this long without use.
+  Duration get vaultLockAfter =>
+      Duration(seconds: int.tryParse(_get('vault_lock_after') ?? '') ?? 300);
+  set vaultLockAfter(Duration d) => _set('vault_lock_after', '${d.inSeconds}');
+
+  /// Offer to save passwords typed into login forms.
+  bool get offerSavePasswords => _bool('offer_save_passwords', true);
+  set offerSavePasswords(bool v) => _set('offer_save_passwords', '$v');
+
+  /// Sites where saving was declined with "Never".
+  Set<String> get neverSave =>
+      (_get('never_save') ?? '').split('\n').where((e) => e.isNotEmpty).toSet();
+  void addNeverSave(String site) =>
+      _set('never_save', ({...neverSave, site}.toList()..sort()).join('\n'));
+  void removeNeverSave(String site) =>
+      _set('never_save', (neverSave..remove(site)).toList().join('\n'));
+
   String get homeUrl => searchEngine.home;
 
   /// URL to load for a search typed in the address bar.

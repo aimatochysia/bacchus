@@ -10,8 +10,12 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'app_lock.dart';
 import 'app_settings.dart';
+import 'core/vault.dart';
+import 'vault_screen.dart';
 import 'browser_controller.dart';
+import 'core/native.dart';
 import 'core/store.dart';
 import 'downloads.dart';
 import 'downloads_sheet.dart';
@@ -42,12 +46,28 @@ enum _Menu {
   bookmarks,
   history,
   downloads,
+  passwords,
   settings,
   selfTest,
 }
 
 class BrowserScreen extends StatefulWidget {
-  const BrowserScreen({super.key, this.controller, this.store, this.safety});
+  const BrowserScreen({
+    super.key,
+    this.controller,
+    this.store,
+    this.safety,
+    this.settings,
+    this.vault,
+    this.lock,
+  });
+
+  /// Shared with the app lock; created here when not given (tests).
+  final AppSettings? settings;
+
+  /// The password vault; null when the native core isn't available.
+  final VaultService? vault;
+  final AppLock? lock;
 
   /// Injected in tests; created on demand otherwise.
   final BrowserController? controller;
@@ -64,7 +84,7 @@ class BrowserScreen extends StatefulWidget {
 
 class _BrowserScreenState extends State<BrowserScreen> {
   late final BrowserController _browser = widget.controller ?? BrowserController();
-  late final AppSettings _settings = AppSettings(widget.store);
+  late final AppSettings _settings = widget.settings ?? AppSettings(widget.store);
   late final PopupPolicy _policy = PopupPolicy(widget.store);
   late final Safety _safety = widget.safety ?? Safety(null);
   late final ShieldsController _shields = ShieldsController(_browser, _store);
@@ -93,6 +113,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
     _browser.onPopup = _onPopup;
     _browser.onPageLoaded = _recordVisit;
     _browser.onCheckLoad = _checkLoad;
+    _browser.onLoginFetch = _loginFetch;
+    _browser.onLoginSelect = _loginSelect;
+    _browser.onLoginSave = _loginSave;
     _browser.onPageStarted = (t) {
       if (_blocked.remove(t.id) != null) setState(() {});
     };
@@ -119,6 +142,121 @@ class _BrowserScreenState extends State<BrowserScreen> {
     if (v == null) return true;
     setState(() => _blocked[tab] = (url: url, verdict: v));
     return false;
+  }
+
+  // ---- password autofill (vault in the Rust core) ----
+
+  Future<List<Map<String, Object?>>> _loginFetch(String domain) async {
+    final v = widget.vault;
+    if (v == null || !v.exists) return const [];
+    final origin = domain.contains('://') ? domain : 'https://$domain';
+    if (!v.unlocked) {
+      _offerUnlock(origin);
+      return const [];
+    }
+    return [
+      for (final l in v.find(origin))
+        {'id': l.id, 'origin': l.origin, 'username': l.username, 'password': l.password},
+    ];
+  }
+
+  DateTime? _unlockOffered;
+  void _offerUnlock(String origin) {
+    final v = widget.vault;
+    if (v == null || v.find(origin).isNotEmpty) return;
+    final last = _unlockOffered;
+    if (last != null && DateTime.now().difference(last) < const Duration(seconds: 30)) return;
+    _unlockOffered = DateTime.now();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text('The vault is locked. Unlock it to fill saved logins.'),
+        action: SnackBarAction(
+          label: 'Unlock',
+          onPressed: () async {
+            if (await unlockVault(context, v)) _browser.reload();
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<String?> _loginSelect(int tab, List<Map<String, dynamic>> options) async {
+    if (!mounted || options.isEmpty) return null;
+    return showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (c) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const ListTile(title: Text('Fill which login?')),
+            for (final o in options)
+              ListTile(
+                leading: const Icon(Icons.key_outlined),
+                title: Text(
+                  (o['username'] as String?)?.isNotEmpty == true
+                      ? o['username'] as String
+                      : '(no username)',
+                ),
+                onTap: () => Navigator.pop(c, o['guid']?.toString()),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _loginSave(int tabId, Map<String, dynamic> login) {
+    final v = widget.vault;
+    final tab = _browser.tab(tabId);
+    if (v == null || tab == null || tab.private || !_settings.offerSavePasswords || !mounted) {
+      return;
+    }
+    final origin = login['origin'] as String? ?? tab.url;
+    final site = siteKey(origin);
+    if (_settings.neverSave.contains(site)) return;
+    final username = login['username'] as String? ?? '';
+    final password = login['password'] as String? ?? '';
+    if (password.isEmpty) return;
+    if (v.unlocked) {
+      final same = v.find(origin).where((l) => l.username == username).firstOrNull;
+      if (same?.password == password) return; // already saved
+    }
+    final host = Uri.tryParse(origin)?.host ?? origin;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 12),
+        content: Text('Save the password for ${username.isEmpty ? host : '$username on $host'}?'),
+        action: SnackBarAction(
+          label: 'Save',
+          onPressed: () async {
+            if (!v.exists) {
+              await Navigator.of(context)
+                  .push(MaterialPageRoute<void>(builder: (_) => VaultScreen(vault: v)));
+            }
+            if (!mounted || !await unlockVault(context, v)) return;
+            final same = v.find(origin).where((l) => l.username == username).firstOrNull;
+            if (same != null) {
+              v.update(
+                same.id,
+                origin: origin,
+                username: username,
+                password: password,
+                notes: same.notes,
+              );
+            } else {
+              v.add(origin: origin, username: username, password: password);
+            }
+            if (mounted) {
+              ScaffoldMessenger.of(context)
+                  .showSnackBar(const SnackBar(content: Text('Saved in the vault')));
+            }
+          },
+        ),
+      ),
+    );
+    // "Never for this site" lives in Settings → Passwords.
   }
 
   void _onDownloadReady(Download d) {
@@ -276,6 +414,67 @@ class _BrowserScreenState extends State<BrowserScreen> {
                   '${_safety.lastError.isEmpty ? '' : '; errors ${_safety.lastError}'}',
       ),
     );
+    final vault = widget.vault;
+    if (vault != null) {
+      try {
+        final t = Map<String, dynamic>.from(NativeCore.load().call('vault.selftest') as Map);
+        for (final k in [
+          'encrypted',
+          'round_trip',
+          'wrong_password_rejected',
+          'tamper_rejected',
+          'pin_hash',
+        ]) {
+          out.add(
+            SelfTestResult(
+              'Vault',
+              'vault_$k',
+              'Vault crypto: ${k.replaceAll('_', ' ')}',
+              t[k] == true ? TestStatus.pass : TestStatus.fail,
+              '${t[k]}',
+            ),
+          );
+        }
+        out.add(
+          SelfTestResult(
+            'Vault',
+            'vault_kdf',
+            'Vault key derivation',
+            TestStatus.info,
+            '${t['kdf_default']}',
+          ),
+        );
+      } on Object catch (e) {
+        out.add(
+          SelfTestResult('Vault', 'vault_selftest', 'Vault crypto checks', TestStatus.fail, '$e'),
+        );
+      }
+      out.add(
+        SelfTestResult(
+          'Vault',
+          'vault_state',
+          'Vault',
+          TestStatus.info,
+          vault.exists
+              ? '${vault.unlocked ? 'unlocked' : 'locked'}, ${vault.count} logins'
+              : 'not created',
+        ),
+      );
+    }
+    final lk = widget.lock;
+    if (lk != null) {
+      out.add(
+        SelfTestResult(
+          'Vault',
+          'app_lock',
+          'App lock on',
+          lk.enabled ? TestStatus.pass : TestStatus.fail,
+          lk.enabled
+              ? 'PIN${_settings.appLockFingerprint ? ' + fingerprint' : ''}, after ${_settings.appLockAfter.inSeconds}s'
+              : 'off',
+        ),
+      );
+    }
     final sh = _shields;
     out.add(
       SelfTestResult(
@@ -424,6 +623,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
         _push(HistoryScreen(store: _store, onOpen: _open));
       case _Menu.downloads:
         _showDownloads();
+      case _Menu.passwords:
+        final v = widget.vault;
+        if (v != null) _push(VaultScreen(vault: v));
       case _Menu.settings:
         _push(
           SettingsScreen(
@@ -431,6 +633,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
             popups: _policy,
             safety: _safety,
             onUpdateLists: () => _updateListsIfDue(force: true),
+            lock: widget.lock,
           ),
         );
       case _Menu.selfTest:
@@ -480,6 +683,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       onSubmit: _submit,
       onTabs: _showTabs,
       onMenu: _onMenu,
+      hasVault: widget.vault != null,
       selfTestRunning: _selfTest.running,
     );
     return Scaffold(
@@ -552,6 +756,7 @@ class _Toolbar extends StatelessWidget {
     required this.onSubmit,
     required this.onTabs,
     required this.onMenu,
+    required this.hasVault,
     this.selfTestRunning = false,
   });
 
@@ -568,6 +773,7 @@ class _Toolbar extends StatelessWidget {
   final ValueChanged<String> onSubmit;
   final VoidCallback onTabs;
   final ValueChanged<_Menu> onMenu;
+  final bool hasVault;
   final bool selfTestRunning;
 
   @override
@@ -664,6 +870,7 @@ class _Toolbar extends StatelessWidget {
               item(_Menu.bookmarks, Icons.bookmarks_outlined, 'Bookmarks'),
               item(_Menu.history, Icons.history, 'History'),
               item(_Menu.downloads, Icons.download_outlined, 'Downloads'),
+              item(_Menu.passwords, Icons.key_outlined, 'Passwords', enabled: hasVault),
               item(_Menu.settings, Icons.settings_outlined, 'Settings'),
               if (kDevBuild) ...[
                 const PopupMenuDivider(),

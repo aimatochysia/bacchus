@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 use bacchus_lists::Lists;
 use bacchus_store::{PopupRule, SiteSettings, Store};
+use bacchus_vault::{KdfParams, NewLogin, Vault};
 use serde_json::{json, Value};
 
 #[derive(Default)]
@@ -17,6 +18,55 @@ struct State {
     store: Option<Store>,
     lists: Lists,
     lists_dir: Option<PathBuf>,
+    vault: Option<(Vault, PathBuf)>,
+}
+
+fn save_vault(v: &Vault, path: &std::path::Path) -> Result<(), String> {
+    use std::io::Write;
+    let tmp = path.with_extension("tmp");
+    {
+        let mut f = std::fs::File::create(&tmp).map_err(err)?;
+        f.write_all(&v.to_bytes()).map_err(err)?;
+        f.sync_all().map_err(err)?;
+    }
+    std::fs::rename(&tmp, path).map_err(err)
+}
+
+fn with_vault<T>(
+    f: impl FnOnce(&mut Vault, &std::path::Path) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut g = state();
+    let st = g.as_mut().expect("state initialized");
+    let (v, path) = st.vault.as_mut().ok_or("vault is locked")?;
+    f(v, path)
+}
+
+fn login_json(l: &bacchus_vault::Login, with_password: bool) -> Value {
+    let mut j = json!({
+        "id": l.id, "origin": l.origin, "username": l.username, "notes": l.notes,
+        "created": l.created, "updated": l.updated,
+    });
+    if with_password {
+        j["password"] = json!(l.password);
+    }
+    j
+}
+
+fn new_login(a: &Value) -> Result<NewLogin, String> {
+    Ok(NewLogin {
+        origin: s(a, "origin")?.to_string(),
+        username: a
+            .get("username")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        password: s(a, "password")?.to_string(),
+        notes: a
+            .get("notes")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+    })
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -216,6 +266,182 @@ fn dispatch(method: &str, a: &Value) -> R {
             let h = s(a, "sha256")?;
             Ok(json!(state().as_ref().expect("state").lists.check_hash(h)))
         }
+        "vault.status" => {
+            let path = PathBuf::from(s(a, "path")?);
+            let g = state();
+            let st = g.as_ref().expect("state");
+            Ok(json!({
+                "exists": path.exists(),
+                "unlocked": st.vault.as_ref().is_some_and(|(_, p)| *p == path),
+                "count": st.vault.as_ref().map(|(v, _)| v.logins().len()).unwrap_or(0),
+            }))
+        }
+        "vault.create" => {
+            let path = PathBuf::from(s(a, "path")?);
+            if path.exists() {
+                return Err("a vault already exists".into());
+            }
+            let pw = s(a, "password")?;
+            if pw.chars().count() < 8 {
+                return Err("master password must be at least 8 characters".into());
+            }
+            let v = Vault::create(pw.as_bytes(), KdfParams::DEFAULT).map_err(err)?;
+            save_vault(&v, &path)?;
+            state().as_mut().expect("state").vault = Some((v, path));
+            Ok(Value::Null)
+        }
+        "vault.unlock" | "vault.unlock_kek" => {
+            let path = PathBuf::from(s(a, "path")?);
+            let file = std::fs::read(&path).map_err(err)?;
+            let v = if method == "vault.unlock" {
+                Vault::unlock(&file, s(a, "password")?.as_bytes())
+            } else {
+                let kek = zeroize::Zeroizing::new(hex_decode(s(a, "kek")?)?);
+                Vault::unlock_with_kek(&file, &kek)
+            }
+            .map_err(err)?;
+            let n = v.logins().len();
+            state().as_mut().expect("state").vault = Some((v, path));
+            Ok(json!(n))
+        }
+        "vault.lock" => {
+            state().as_mut().expect("state").vault = None;
+            Ok(Value::Null)
+        }
+        "vault.kek" => with_vault(|v, _| Ok(json!(hex_encode(v.kek().as_ref())))),
+        "vault.list" => with_vault(|v, _| {
+            let q = opt_s(a, "search").map(str::to_lowercase);
+            let mut out: Vec<Value> = v
+                .logins()
+                .iter()
+                .filter(|l| {
+                    q.as_ref().is_none_or(|q| {
+                        l.origin.to_lowercase().contains(q) || l.username.to_lowercase().contains(q)
+                    })
+                })
+                .map(|l| login_json(l, false))
+                .collect();
+            out.sort_by(|x, y| x["origin"].as_str().cmp(&y["origin"].as_str()));
+            Ok(json!(out))
+        }),
+        "vault.get" => with_vault(|v, _| {
+            let id = u(a, "id")?;
+            v.logins()
+                .iter()
+                .find(|l| l.id == id)
+                .map(|l| login_json(l, true))
+                .ok_or_else(|| "entry not found".to_string())
+        }),
+        "vault.find" => with_vault(|v, _| {
+            Ok(json!(v
+                .find_for_origin(s(a, "origin")?)
+                .into_iter()
+                .map(|l| login_json(l, true))
+                .collect::<Vec<_>>()))
+        }),
+        "vault.add" => with_vault(|v, p| {
+            let id = v.add(new_login(a)?);
+            save_vault(v, p)?;
+            Ok(json!(id))
+        }),
+        "vault.update" => with_vault(|v, p| {
+            v.update(u(a, "id")?, new_login(a)?).map_err(err)?;
+            save_vault(v, p).map(|_| Value::Null)
+        }),
+        "vault.remove" => with_vault(|v, p| {
+            v.remove(u(a, "id")?).map_err(err)?;
+            save_vault(v, p).map(|_| Value::Null)
+        }),
+        "vault.change_password" => with_vault(|v, p| {
+            let file = std::fs::read(p).map_err(err)?;
+            Vault::unlock(&file, s(a, "old")?.as_bytes())
+                .map_err(|_| "current password is wrong")?;
+            let new = s(a, "new")?;
+            if new.chars().count() < 8 {
+                return Err("master password must be at least 8 characters".into());
+            }
+            v.change_password(new.as_bytes(), KdfParams::DEFAULT)
+                .map_err(err)?;
+            save_vault(v, p).map(|_| Value::Null)
+        }),
+        "vault.export_encrypted" => with_vault(|v, _| {
+            let pw = s(a, "password")?;
+            if pw.chars().count() < 8 {
+                return Err("export password must be at least 8 characters".into());
+            }
+            let bytes = v
+                .export_encrypted(pw.as_bytes(), KdfParams::DEFAULT)
+                .map_err(err)?;
+            Ok(json!(hex_encode(&bytes)))
+        }),
+        "vault.import_encrypted" => with_vault(|v, p| {
+            let bytes = hex_decode(s(a, "data")?)?;
+            let other = Vault::unlock(&bytes, s(a, "password")?.as_bytes()).map_err(err)?;
+            let n = v.merge_from(&other);
+            save_vault(v, p)?;
+            Ok(json!(n))
+        }),
+        "vault.export_csv" => with_vault(|v, _| Ok(json!(bacchus_vault::export_csv(v).as_str()))),
+        "vault.import_csv" => with_vault(|v, p| {
+            let n = bacchus_vault::import_csv(v, s(a, "text")?).map_err(err)?;
+            save_vault(v, p)?;
+            Ok(json!(n))
+        }),
+        "vault.wipe" => {
+            let path = PathBuf::from(s(a, "path")?);
+            state().as_mut().expect("state").vault = None;
+            if path.exists() {
+                std::fs::remove_file(&path).map_err(err)?;
+            }
+            Ok(Value::Null)
+        }
+        // In-memory crypto checks for the in-app self-test; touches no files
+        // and not the open vault.
+        "vault.selftest" => {
+            let kdf = KdfParams {
+                m_kib: 1024,
+                t: 1,
+                p: 1,
+            };
+            let mut v = Vault::create(b"correct horse", kdf).map_err(err)?;
+            v.add(NewLogin {
+                origin: "https://example.com".into(),
+                username: "u".into(),
+                password: "secret-pw".into(),
+                notes: String::new(),
+            });
+            let bytes = v.to_bytes();
+            let plain_leak = bytes.windows(9).any(|w| w == b"secret-pw");
+            let round_trip = Vault::unlock(&bytes, b"correct horse")
+                .map(|w| w.logins().len() == 1 && w.logins()[0].password == "secret-pw")
+                .unwrap_or(false);
+            let wrong_rejected = Vault::unlock(&bytes, b"wrong").is_err();
+            let mut tampered = bytes.clone();
+            let last = tampered.len() - 1;
+            tampered[last] ^= 1;
+            let tamper_rejected = Vault::unlock(&tampered, b"correct horse").is_err();
+            let h = bacchus_vault::hash_pin("2468");
+            let pin_ok =
+                bacchus_vault::verify_pin(&h, "2468") && !bacchus_vault::verify_pin(&h, "2469");
+            Ok(json!({
+                "encrypted": !plain_leak,
+                "round_trip": round_trip,
+                "wrong_password_rejected": wrong_rejected,
+                "tamper_rejected": tamper_rejected,
+                "pin_hash": pin_ok,
+                "kdf_default": format!("argon2id m={} KiB t={} p={}", KdfParams::DEFAULT.m_kib, KdfParams::DEFAULT.t, KdfParams::DEFAULT.p),
+            }))
+        }
+        "pin.hash" => Ok(json!(bacchus_vault::hash_pin(s(a, "pin")?))),
+        "pin.verify" => Ok(json!(bacchus_vault::verify_pin(
+            s(a, "stored")?,
+            s(a, "pin")?
+        ))),
+        "password.generate" => Ok(json!(bacchus_vault::generate_password(
+            a.get("length").and_then(Value::as_u64).unwrap_or(20) as usize,
+            a.get("symbols").and_then(Value::as_bool).unwrap_or(true),
+        )
+        .as_str())),
         "files.assess" => Ok(json!(bacchus_lists::assess_file(
             s(a, "name")?,
             opt_s(a, "mime").unwrap_or("")

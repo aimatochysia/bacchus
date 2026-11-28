@@ -6,11 +6,11 @@ package app.bacchus.browser
 
 import android.app.Activity
 import android.content.Intent
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     private var browser: BrowserChannel? = null
     /** What to write once the user picked a place: a String or a File. */
     private var pendingSave: Pair<Any, MethodChannel.Result>? = null
@@ -41,6 +41,10 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        // Fingerprint unlock and screen protection.
+        val auth = Auth(this)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "bacchus/auth")
+            .setMethodCallHandler { call, result -> auth.handle(call, result) }
         // App-level settings that only take effect when the engine starts.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "bacchus/app")
             .setMethodCallHandler { call, result ->
@@ -111,7 +115,7 @@ class MainActivity : FlutterActivity() {
             }
     }
 
-    @Deprecated("Activity result API is not available on FlutterActivity")
+    @Deprecated("Activity result API is not used here")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)

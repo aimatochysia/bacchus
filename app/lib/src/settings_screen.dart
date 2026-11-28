@@ -4,7 +4,9 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import 'app_lock.dart';
 import 'app_settings.dart';
+import 'lock_screen.dart';
 import 'popup_policy.dart';
 import 'safety.dart';
 import 'search.dart';
@@ -16,11 +18,19 @@ class SettingsScreen extends StatelessWidget {
     required this.popups,
     required this.safety,
     required this.onUpdateLists,
+    this.lock,
   });
+  final AppLock? lock;
   final AppSettings settings;
   final PopupPolicy popups;
   final Safety safety;
   final Future<void> Function() onUpdateLists;
+
+  static String _secs(int x) => switch (x) {
+    0 => 'Immediately',
+    < 3600 => '${x ~/ 60} min',
+    _ => '${x ~/ 3600} h',
+  };
 
   static String _days(int d) => switch (d) {
     0 => 'Forever',
@@ -132,6 +142,83 @@ class SettingsScreen extends StatelessWidget {
                   if (d != null) s.historyDays = d;
                 },
               ),
+              section('Security'),
+              if (lock != null) ...[
+                SwitchListTile(
+                  secondary: const Icon(Icons.lock_outline),
+                  title: const Text('App lock'),
+                  subtitle: Text(
+                    lock!.enabled
+                        ? 'PIN${s.appLockFingerprint ? ' or fingerprint' : ''} to open Bacchus'
+                        : 'Off',
+                  ),
+                  value: lock!.enabled,
+                  onChanged: (v) {
+                    if (v) {
+                      s.appLock = true;
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(builder: (_) => SetPinScreen(lock: lock!)),
+                      );
+                    } else {
+                      lock!.turnOff();
+                    }
+                  },
+                ),
+                if (lock!.enabled) ...[
+                  ListTile(
+                    leading: const Icon(Icons.pin_outlined),
+                    title: const Text('Change PIN'),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(builder: (_) => SetPinScreen(lock: lock!)),
+                    ),
+                  ),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.fingerprint),
+                    title: const Text('Unlock with fingerprint'),
+                    value: s.appLockFingerprint,
+                    onChanged: (v) => s.appLockFingerprint = v,
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.timer_outlined),
+                    title: const Text('Lock after leaving Bacchus'),
+                    subtitle: Text(_secs(s.appLockAfter.inSeconds)),
+                    onTap: () async {
+                      final v = await showDialog<int>(
+                        context: context,
+                        builder: (c) => SimpleDialog(
+                          title: const Text('Lock after'),
+                          children: [
+                            for (final x in AppSettings.appLockChoices)
+                              SimpleDialogOption(
+                                onPressed: () => Navigator.pop(c, x),
+                                child: Text(_secs(x)),
+                              ),
+                          ],
+                        ),
+                      );
+                      if (v != null) s.appLockAfter = Duration(seconds: v);
+                    },
+                  ),
+                ],
+              ],
+              SwitchListTile(
+                secondary: const Icon(Icons.password),
+                title: const Text('Offer to save passwords'),
+                subtitle: const Text('Saved in the encrypted vault. Never in private tabs.'),
+                value: s.offerSavePasswords,
+                onChanged: (v) => s.offerSavePasswords = v,
+              ),
+              for (final site in s.neverSave)
+                ListTile(
+                  leading: const Icon(Icons.do_not_disturb_on_outlined),
+                  title: Text('Never save on ${Uri.tryParse(site)?.host ?? site}'),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => s.removeNeverSave(site),
+                  ),
+                ),
               section('Safety'),
               SwitchListTile(
                 secondary: const Icon(Icons.gpp_good_outlined),

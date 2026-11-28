@@ -10,6 +10,7 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.util.UUID
 import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.Autocomplete
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
@@ -65,7 +66,41 @@ class BrowserChannel(
     init {
         channel.setMethodCallHandler(this)
         shields.start()
+        // Saved logins come from the vault in the Rust core, through Flutter.
+        // Nothing is stored by Gecko itself.
+        runtime.autocompleteStorageDelegate = object : Autocomplete.StorageDelegate {
+            override fun onLoginFetch(domain: String): GeckoResult<Array<Autocomplete.LoginEntry>> {
+                val answer = GeckoResult<Array<Autocomplete.LoginEntry>>()
+                main.post {
+                    channel.invokeMethod(
+                        "loginFetch",
+                        mapOf("tab" to -1, "value" to domain),
+                        object : MethodChannel.Result {
+                            override fun success(result: Any?) {
+                                val list = (result as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }
+                                answer.complete(list.map(::loginEntry).toTypedArray())
+                            }
+
+                            override fun error(code: String, msg: String?, details: Any?) = answer.complete(emptyArray())
+                            override fun notImplemented() = answer.complete(emptyArray())
+                        },
+                    )
+                }
+                return answer
+            }
+        }
     }
+
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun loginEntry(m: Map<*, *>): Autocomplete.LoginEntry =
+        Autocomplete.LoginEntry.Builder()
+            .guid(m["id"]?.toString())
+            .origin(m["origin"] as? String ?: "")
+            .formActionOrigin(m["origin"] as? String ?: "")
+            .username(m["username"] as? String ?: "")
+            .password(m["password"] as? String ?: "")
+            .build()
 
     private fun newTab(private: Boolean): Tab {
         val settings = GeckoSessionSettings.Builder()
@@ -145,6 +180,49 @@ class BrowserChannel(
             override fun onPopupPrompt(session: GeckoSession, prompt: PopupPrompt): GeckoResult<PromptResponse> {
                 reportPopup(tab, prompt.targetUri ?: "")
                 return GeckoResult.fromValue(prompt.confirm(AllowOrDeny.DENY))
+            }
+
+            // A login form was submitted: Flutter offers to save it in the vault.
+            override fun onLoginSave(
+                session: GeckoSession,
+                request: GeckoSession.PromptDelegate.AutocompleteRequest<Autocomplete.LoginSaveOption>,
+            ): GeckoResult<PromptResponse> {
+                request.options.firstOrNull()?.value?.let { l ->
+                    emit(
+                        tab,
+                        "onLoginSave",
+                        mapOf(
+                            "origin" to (l.origin.ifBlank { tab.url ?: "" }),
+                            "username" to (l.username ?: ""),
+                            "password" to (l.password ?: ""),
+                            "guid" to l.guid,
+                        ),
+                    )
+                }
+                return GeckoResult.fromValue(request.dismiss())
+            }
+
+            // Several saved logins fit: Flutter asks which one.
+            override fun onLoginSelect(
+                session: GeckoSession,
+                request: GeckoSession.PromptDelegate.AutocompleteRequest<Autocomplete.LoginSelectOption>,
+            ): GeckoResult<PromptResponse> {
+                val answer = GeckoResult<PromptResponse>()
+                val options = request.options.map { mapOf("guid" to it.value.guid, "username" to it.value.username) }
+                channel.invokeMethod(
+                    "loginSelect",
+                    mapOf("tab" to tab.id, "value" to options),
+                    object : MethodChannel.Result {
+                        override fun success(result: Any?) {
+                            val chosen = request.options.firstOrNull { it.value.guid == result?.toString() }
+                            answer.complete(if (chosen != null) request.confirm(chosen) else request.dismiss())
+                        }
+
+                        override fun error(code: String, msg: String?, details: Any?) = answer.complete(request.dismiss())
+                        override fun notImplemented() = answer.complete(request.dismiss())
+                    },
+                )
+                return answer
             }
 
             // The dev self-test page reports through alert(); only accepted

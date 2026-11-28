@@ -4,6 +4,7 @@
 
 import 'dart:convert';
 import 'dart:ffi';
+import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 
@@ -22,18 +23,29 @@ class CoreError implements Exception {
 /// The Rust core (`libbacchus_core.so`), reached through its single JSON
 /// dispatcher `bacchus_call` (core/bacchus-core/src/lib.rs).
 class NativeCore {
-  NativeCore._(DynamicLibrary lib)
+  NativeCore._(DynamicLibrary lib, this._path)
     : _call = lib.lookupFunction<_CallC, _CallC>('bacchus_call'),
       _free = lib.lookupFunction<_FreeC, _FreeDart>('bacchus_free');
 
   final _CallC _call;
   final _FreeDart _free;
+  final String _path;
 
   static NativeCore? _instance;
 
   /// Loads the library bundled in the APK, or [path] (host tests).
-  static NativeCore load({String? path}) =>
-      _instance ??= NativeCore._(DynamicLibrary.open(path ?? 'libbacchus_core.so'));
+  static NativeCore load({String? path}) => _instance ??= NativeCore._(
+    DynamicLibrary.open(path ?? 'libbacchus_core.so'),
+    path ?? 'libbacchus_core.so',
+  );
+
+  /// Like [call], on a background isolate: for slow calls (Argon2 when
+  /// unlocking the vault) so the UI keeps running. The core's state is
+  /// process-wide, so both see the same vault and store.
+  Future<Object?> callAsync(String method, [Map<String, Object?> args = const {}]) {
+    final path = _path;
+    return Isolate.run(() => NativeCore._(DynamicLibrary.open(path), path).call(method, args));
+  }
 
   /// Calls [method] with JSON-encodable [args]; returns the decoded `ok` value
   /// or throws [CoreError].

@@ -25,6 +25,7 @@
 //! Changing the master password only re-wraps the vault key.
 
 mod csv_io;
+mod pin;
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
@@ -34,6 +35,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 pub use csv_io::{export_csv, import_csv};
+pub use pin::{generate_password, hash_pin, verify_pin};
 
 const MAGIC: &[u8; 4] = b"BCHV";
 const FORMAT_VERSION: u8 = 1;
@@ -205,6 +207,13 @@ impl Vault {
 
     /// Decrypts a vault file.
     pub fn unlock(file: &[u8], password: &[u8]) -> Result<Vault, VaultError> {
+        let (kdf, salt, header, rest) = Self::parse(file)?;
+        let kek = kdf.derive(password, &salt)?;
+        Self::open_with(kdf, salt, kek, header, rest)
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn parse(file: &[u8]) -> Result<(KdfParams, [u8; SALT_LEN], &[u8], &[u8]), VaultError> {
         if file.len() < MIN_FILE_LEN || &file[..4] != MAGIC {
             return Err(VaultError::BadFormat);
         }
@@ -219,18 +228,20 @@ impl Vault {
         };
         let mut salt = [0u8; SALT_LEN];
         salt.copy_from_slice(&file[17..HEADER_LEN]);
-        let header = &file[..HEADER_LEN];
+        Ok((kdf, salt, &file[..HEADER_LEN], &file[HEADER_LEN..]))
+    }
 
-        let mut i = HEADER_LEN;
-        let key_nonce = &file[i..i + NONCE_LEN];
-        i += NONCE_LEN;
-        let wrapped = &file[i..i + WRAPPED_LEN];
-        i += WRAPPED_LEN;
-        let data_nonce = &file[i..i + NONCE_LEN];
-        i += NONCE_LEN;
-        let data = &file[i..];
-
-        let kek = kdf.derive(password, &salt)?;
+    fn open_with(
+        kdf: KdfParams,
+        salt: [u8; SALT_LEN],
+        kek: Zeroizing<[u8; KEY_LEN]>,
+        header: &[u8],
+        rest: &[u8],
+    ) -> Result<Vault, VaultError> {
+        let key_nonce = &rest[..NONCE_LEN];
+        let wrapped = &rest[NONCE_LEN..NONCE_LEN + WRAPPED_LEN];
+        let data_nonce = &rest[NONCE_LEN + WRAPPED_LEN..2 * NONCE_LEN + WRAPPED_LEN];
+        let data = &rest[2 * NONCE_LEN + WRAPPED_LEN..];
         let key_bytes = open(&kek, key_nonce, wrapped, header)?;
         let mut vault_key = Zeroizing::new([0u8; KEY_LEN]);
         vault_key.copy_from_slice(&key_bytes);
@@ -244,6 +255,24 @@ impl Vault {
             vault_key,
             contents,
         })
+    }
+
+    /// The key-encryption key derived from the master password. The app keeps
+    /// it wrapped by a biometric-bound Keystore key for fingerprint unlock;
+    /// it changes whenever the master password does.
+    pub fn kek(&self) -> Zeroizing<[u8; KEY_LEN]> {
+        self.kek.clone()
+    }
+
+    /// Unlocks with a KEK from [Vault::kek] instead of the password.
+    pub fn unlock_with_kek(file: &[u8], kek: &[u8]) -> Result<Vault, VaultError> {
+        let (kdf, salt, header, rest) = Self::parse(file)?;
+        if kek.len() != KEY_LEN {
+            return Err(VaultError::Decrypt);
+        }
+        let mut k = Zeroizing::new([0u8; KEY_LEN]);
+        k.copy_from_slice(kek);
+        Self::open_with(kdf, salt, k, header, rest)
     }
 
     /// Serializes and encrypts the vault. Fresh nonces are used every time.
@@ -370,6 +399,39 @@ impl Vault {
             .ok_or(VaultError::NotFound)?;
         self.contents.logins.remove(pos);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod kek_tests {
+    use super::*;
+
+    #[test]
+    fn unlock_with_kek() {
+        let kdf = KdfParams {
+            m_kib: 8,
+            t: 1,
+            p: 1,
+        };
+        let mut v = Vault::create(b"pw", kdf).unwrap();
+        v.add(NewLogin {
+            origin: "https://a.com".into(),
+            username: "u".into(),
+            password: "p".into(),
+            notes: String::new(),
+        });
+        let file = v.to_bytes();
+        let kek = v.kek();
+        let w = Vault::unlock_with_kek(&file, kek.as_ref()).unwrap();
+        assert_eq!(w.logins().len(), 1);
+        assert_eq!(
+            Vault::unlock_with_kek(&file, &[0u8; 32]).err(),
+            Some(VaultError::Decrypt)
+        );
+        assert_eq!(
+            Vault::unlock_with_kek(&file, &[0u8; 3]).err(),
+            Some(VaultError::Decrypt)
+        );
     }
 }
 

@@ -79,6 +79,15 @@ class BrowserController extends ChangeNotifier {
   /// Asked before every top-level http(s) load; return false to block it.
   Future<bool> Function(int tab, String url)? onCheckLoad;
 
+  /// Saved logins for a domain, for autofill (from the vault).
+  Future<List<Map<String, Object?>>> Function(String domain)? onLoginFetch;
+
+  /// Several logins fit a form: return the chosen guid, or null.
+  Future<String?> Function(int tab, List<Map<String, dynamic>> options)? onLoginSelect;
+
+  /// A login form was submitted with these credentials.
+  void Function(int tab, Map<String, dynamic> login)? onLoginSave;
+
   /// Status reports from the Shields extension.
   void Function(Map<String, dynamic> status)? onShieldsStatus;
 
@@ -168,6 +177,25 @@ class BrowserController extends ChangeNotifier {
     if (call.method == 'onShieldsStatus') {
       onEvent?.call(call.method, args);
       onShieldsStatus?.call(args);
+      return null;
+    }
+    if (call.method == 'loginFetch') {
+      try {
+        return await onLoginFetch?.call(args['value'] as String) ?? const [];
+      } on Object {
+        return const [];
+      }
+    }
+    if (call.method == 'loginSelect') {
+      final opts = (args['value'] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      try {
+        return await onLoginSelect?.call(args['tab'] as int, opts);
+      } on Object {
+        return null;
+      }
+    }
+    if (call.method == 'onLoginSave') {
+      onLoginSave?.call(args['tab'] as int, Map<String, dynamic>.from(args['value'] as Map));
       return null;
     }
     if (call.method == 'checkLoad') {

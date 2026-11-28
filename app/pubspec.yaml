@@ -21,5 +21,6 @@ flutter:
   uses-material-design: true
   assets:
     - assets/selftest.html
+    - assets/icon/bacchus.png
     - assets/extensions/shields/
     - assets/extensions/shields/lists/
