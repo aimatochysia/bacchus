@@ -45,6 +45,10 @@ if [ "$ok" = 1 ]; then
     grep "^\[FAIL\]" smoke/selftest.txt | while read -r line; do echo "::warning::self-test $line"; done
   else
     echo "No self-test report (release build without BACCHUS_DEV, or it never finished)"
+    echo "---- self-test progress ----"
+    timeout 60 adb logcat -d -s flutter:I | grep BACCHUS_LOG | tail -n 80 || true
+    echo "---- app threads and ANR ----"
+    timeout 30 adb shell dumpsys activity processes "$pkg" | grep -iE "anr|notResponding|crashing" | head -20 || true
   fi
   timeout 60 adb logcat -d -v threadtime > smoke/logcat.txt || true
   echo "---- web console (dev builds) ----"

@@ -230,6 +230,8 @@ class SelfTestRun extends ChangeNotifier {
         ? 0
         : DateTime.now().difference(_startedAt!).inMilliseconds;
     log.add('+${t}ms $msg');
+    // Live in the device log too, so a run that never finishes can be traced.
+    if (kDevBuild) debugPrint('BACCHUS_LOG +${t}ms $msg');
   }
 
   Future<void> start() async {
