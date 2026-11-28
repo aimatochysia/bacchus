@@ -293,6 +293,35 @@ fn dispatch(method: &str, a: &Value) -> R {
             with_store(|st| st.clear_closed_tabs().map(|_| Value::Null).map_err(err))
         }
         "store.wipe" => with_store(|st| st.wipe().map(|_| Value::Null).map_err(err)),
+        "store.suggest" => with_store(|st| {
+            let limit = a.get("limit").and_then(Value::as_u64).unwrap_or(5) as usize;
+            Ok(json!(st.suggest(s(a, "input")?, limit.min(20))))
+        }),
+        "store.complete" => with_store(|st| Ok(json!(st.complete(s(a, "input")?)))),
+        "store.top_sites" => with_store(|st| {
+            let limit = a.get("limit").and_then(Value::as_u64).unwrap_or(8) as usize;
+            Ok(json!(st.top_sites(limit.min(40))))
+        }),
+        "store.pin_tile" => with_store(|st| {
+            let title = a.get("title").and_then(Value::as_str).unwrap_or("");
+            let index = a.get("index").and_then(Value::as_u64).map(|i| i as usize);
+            st.pin_tile(s(a, "url")?, title, index)
+                .map(|_| Value::Null)
+                .map_err(err)
+        }),
+        "store.unpin_tile" => with_store(|st| {
+            st.unpin_tile(s(a, "url")?)
+                .map(|_| Value::Null)
+                .map_err(err)
+        }),
+        "store.remove_tile" => with_store(|st| {
+            st.remove_tile(s(a, "url")?)
+                .map(|_| Value::Null)
+                .map_err(err)
+        }),
+        "store.restore_tiles" => {
+            with_store(|st| st.restore_tiles().map(|_| Value::Null).map_err(err))
+        }
 
         "lists.load" => {
             let dir = PathBuf::from(s(a, "dir")?);

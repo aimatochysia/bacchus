@@ -9,6 +9,7 @@ anything from the app.
 | Data | Where | Protection |
 |---|---|---|
 | History, saved searches, bookmarks, site settings, app settings | App storage | Encrypted (XChaCha20-Poly1305) with a key held in the Android Keystore |
+| New tab page: pinned tiles, removed sites and today's blocked-tracker count (a number only) | App storage, in the same encrypted store | Removed sites are forgotten with your history. Pinned tiles go when bookmarks are deleted. |
 | Open tabs and recently closed tabs (normal tabs only, with their back/forward history) | App storage, in the same encrypted store | Saved so they come back after a restart. Private tabs are never saved. "Restore tabs" and "Keep recently closed tabs" can be turned off in Settings → Tabs; with "Burn when leaving Bacchus" on, no tabs are saved at all. |
 | Passwords | Vault file in app storage | Encrypted with your master password (Argon2id + XChaCha20-Poly1305). Fingerprint unlock keeps a copy of the vault key wrapped by a Keystore key that needs your fingerprint. |
 | App lock PIN | App storage | Only a salted Argon2id hash |
@@ -21,6 +22,9 @@ With "Burn when leaving Bacchus" on (Settings → Tabs, off by default), swiping
 from recent apps deletes cookies, site data and cache straight away, and the rest of the
 burn runs when Bacchus next opens, before any page loads.
 Uninstalling the app deletes everything.
+
+Address-bar suggestions and inline completion come from your own history and bookmarks,
+ranked on the phone. Nothing you type is sent to a search engine until you press Enter.
 
 ## Connections Bacchus makes on its own
 

@@ -72,6 +72,40 @@ class SavedTab {
   String get label => title.isNotEmpty ? title : url;
 }
 
+/// An address-bar suggestion from history or bookmarks.
+class Suggestion {
+  Suggestion(this.url, this.title, this.query, this.bookmarked, this.visits);
+  final String url;
+  final String title;
+  final String? query;
+  final bool bookmarked;
+  final int visits;
+
+  factory Suggestion.fromJson(Map<String, dynamic> j) => Suggestion(
+    j['url'] as String,
+    j['title'] as String? ?? '',
+    j['query'] as String?,
+    j['bookmarked'] as bool? ?? false,
+    j['visits'] as int? ?? 0,
+  );
+
+  String get label => query ?? (title.isNotEmpty ? title : url);
+}
+
+/// A tile on the new tab page.
+class Tile {
+  Tile(this.url, this.title, this.pinned);
+  final String url;
+  final String title;
+  final bool pinned;
+
+  factory Tile.fromJson(Map<String, dynamic> j) => Tile(
+    j['url'] as String,
+    j['title'] as String? ?? '',
+    j['pinned'] as bool? ?? false,
+  );
+}
+
 /// Saved open tabs and recently closed tabs (newest first).
 class SavedTabs {
   SavedTabs(this.open, this.selected, this.closed);
@@ -191,4 +225,26 @@ class Store {
   void clearTabs() => _core.call('store.clear_tabs');
   void clearClosedTabs() => _core.call('store.clear_closed_tabs');
   void wipe() => _core.call('store.wipe');
+
+  /// Ranked on the phone by frecency; nothing is sent anywhere.
+  List<Suggestion> suggest(String input, {int limit = 5}) =>
+      (_core.call('store.suggest', {'input': input, 'limit': limit}) as List)
+          .map((e) => Suggestion.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+
+  /// Inline completion ("y" → "youtube.com"), or null.
+  String? complete(String input) =>
+      _core.call('store.complete', {'input': input}) as String?;
+
+  List<Tile> topSites({int limit = 8}) =>
+      (_core.call('store.top_sites', {'limit': limit}) as List)
+          .map((e) => Tile.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+  void pinTile(String url, String title, {int? index}) => _core.call(
+    'store.pin_tile',
+    {'url': url, 'title': title, 'index': index},
+  );
+  void unpinTile(String url) => _core.call('store.unpin_tile', {'url': url});
+  void removeTile(String url) => _core.call('store.remove_tile', {'url': url});
+  void restoreTiles() => _core.call('store.restore_tiles');
 }

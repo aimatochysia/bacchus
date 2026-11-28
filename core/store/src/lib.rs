@@ -20,6 +20,7 @@
 //! Every change is written immediately with an atomic temp-file + rename.
 
 mod bookmarks_html;
+pub mod frecency;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -33,6 +34,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 pub use bookmarks_html::{export_bookmarks_html, parse_bookmarks_html};
+pub use frecency::{NewTabPage, Suggestion, Tile};
 
 const MAGIC: &[u8; 4] = b"BCHS";
 const VERSION: u8 = 1;
@@ -152,6 +154,8 @@ struct Data {
     sites: BTreeMap<String, SiteSettings>,
     #[serde(default)]
     tabs: Tabs,
+    #[serde(default)]
+    new_tab: NewTabPage,
 }
 
 pub struct Store {
@@ -306,6 +310,87 @@ impl Store {
 
     pub fn clear_history(&mut self) -> Result<(), StoreError> {
         self.data.history.clear();
+        // The removed tiles name sites you visited.
+        self.data.new_tab.hidden.clear();
+        self.save()
+    }
+
+    // ---------- suggestions and the new tab page ----------
+
+    /// Address-bar suggestions from history and bookmarks, by frecency.
+    pub fn suggest(&self, input: &str, limit: usize) -> Vec<Suggestion> {
+        frecency::suggest(
+            &self.data.history,
+            &self.data.bookmarks,
+            input,
+            limit,
+            now(),
+        )
+    }
+
+    /// Inline completion for the address bar ("y" → "youtube.com").
+    pub fn complete(&self, input: &str) -> Option<String> {
+        frecency::complete(&self.data.history, &self.data.bookmarks, input, now())
+    }
+
+    /// Tiles for the new tab page.
+    pub fn top_sites(&self, limit: usize) -> Vec<Tile> {
+        frecency::top_sites(
+            &self.data.history,
+            &self.data.bookmarks,
+            &self.data.new_tab,
+            limit,
+            now(),
+        )
+    }
+
+    /// Pins a tile, at `index` among the pinned ones (or last). Pinning a
+    /// pinned tile moves it.
+    pub fn pin_tile(
+        &mut self,
+        url: &str,
+        title: &str,
+        index: Option<usize>,
+    ) -> Result<(), StoreError> {
+        let ntp = &mut self.data.new_tab;
+        let s = frecency::site(url);
+        ntp.pinned.retain(|t| frecency::site(&t.url) != s);
+        ntp.hidden.retain(|h| *h != s);
+        let at = index.unwrap_or(ntp.pinned.len()).min(ntp.pinned.len());
+        ntp.pinned.insert(
+            at,
+            Tile {
+                url: url.to_string(),
+                title: title.to_string(),
+                pinned: true,
+            },
+        );
+        self.save()
+    }
+
+    pub fn unpin_tile(&mut self, url: &str) -> Result<(), StoreError> {
+        let s = frecency::site(url);
+        self.data
+            .new_tab
+            .pinned
+            .retain(|t| frecency::site(&t.url) != s);
+        self.save()
+    }
+
+    /// Removes a tile: unpins it and keeps its site out of the tiles.
+    pub fn remove_tile(&mut self, url: &str) -> Result<(), StoreError> {
+        let s = frecency::site(url);
+        let ntp = &mut self.data.new_tab;
+        ntp.pinned.retain(|t| frecency::site(&t.url) != s);
+        if !s.is_empty() && !ntp.hidden.contains(&s) {
+            ntp.hidden.push(s);
+        }
+        self.save()
+    }
+
+    /// Brings back every removed tile.
+    pub fn restore_tiles(&mut self) -> Result<(), StoreError> {
+        self.data.new_tab.hidden.clear();
         self.save()
     }
 
@@ -367,6 +452,8 @@ impl Store {
 
     pub fn clear_bookmarks(&mut self) -> Result<(), StoreError> {
         self.data.bookmarks.clear();
+        // Pinned tiles are kept like bookmarks, and go with them.
+        self.data.new_tab.pinned.clear();
         self.save()
     }
 
@@ -530,6 +617,36 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("store.bin");
         (d, p)
+    }
+
+    #[test]
+    fn new_tab_tiles_pin_remove_and_burn() {
+        let (_d, p) = tmp();
+        let key = new_key();
+        let mut s = Store::open(&p, &key).unwrap();
+        s.record_visit("https://a.example/", "A", None).unwrap();
+        s.record_visit("https://b.example/", "B", None).unwrap();
+        assert_eq!(s.top_sites(8).len(), 2);
+        s.remove_tile("https://a.example/x").unwrap();
+        assert_eq!(s.top_sites(8).len(), 1);
+        s.pin_tile("https://c.example/", "C", None).unwrap();
+        s.pin_tile("https://b.example/", "B", Some(0)).unwrap();
+        let t = Store::open(&p, &key).unwrap().top_sites(8);
+        assert_eq!(
+            t.iter().map(|t| t.url.as_str()).collect::<Vec<_>>(),
+            ["https://b.example/", "https://c.example/"]
+        );
+        // Pinning a removed site brings it back.
+        s.pin_tile("https://a.example/", "A", Some(1)).unwrap();
+        assert_eq!(s.top_sites(8)[1].url, "https://a.example/");
+        s.unpin_tile("https://c.example/").unwrap();
+        assert_eq!(s.top_sites(8).len(), 2);
+        s.remove_tile("https://b.example/").unwrap();
+        s.clear_history().unwrap();
+        assert_eq!(s.data.new_tab.hidden.len(), 0);
+        s.clear_bookmarks().unwrap();
+        assert!(s.top_sites(8).is_empty());
+        assert_eq!(s.complete("a"), None);
     }
 
     #[test]

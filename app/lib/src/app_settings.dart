@@ -58,6 +58,24 @@ class AppSettings extends ChangeNotifier {
   bool get burnOnExit => _bool('burn_on_exit', false);
   set burnOnExit(bool v) => _set('burn_on_exit', '$v');
 
+  /// Address-bar suggestions shown while typing (1 to 5).
+  int get suggestionCount =>
+      (int.tryParse(_get('suggestion_count') ?? '') ?? 3).clamp(1, 5);
+  set suggestionCount(int v) => _set('suggestion_count', '${v.clamp(1, 5)}');
+
+  /// The best match is filled in as you type ("y" → "youtube.com").
+  bool get inlineComplete => _bool('inline_complete', true);
+  set inlineComplete(bool v) => _set('inline_complete', '$v');
+
+  /// New tabs open on the Bacchus page (tiles); off: the search engine's
+  /// home page.
+  bool get newTabPage => _bool('new_tab_page', true);
+  set newTabPage(bool v) => _set('new_tab_page', '$v');
+
+  /// Trackers blocked today, as "YYYY-MM-DD count" (for the new tab page).
+  String get blockedToday => _get('blocked_today') ?? '';
+  set blockedToday(String v) => _set('blocked_today', v);
+
   /// First-run screens were shown (or skipped).
   bool get onboarded => _bool('onboarded', false);
   set onboarded(bool v) => _set('onboarded', '$v');
