@@ -347,7 +347,6 @@ class BrowserChannel(
                         },
                         "title" to element.title,
                         "alt" to element.altText,
-                        "text" to element.textContent,
                     ),
                 )
             }
