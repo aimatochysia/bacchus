@@ -7,20 +7,17 @@ import 'package:flutter/services.dart';
 
 /// A popup or new-tab request the engine blocked and reported to us.
 class PopupRequest {
-  PopupRequest(this.opener, this.target);
+  PopupRequest(this.tab, this.opener, this.target);
+  final int tab;
   final String opener;
   final String target;
 }
 
-/// Dart side of the `bacchus/browser` channel (see BrowserChannel.kt).
-class BrowserController extends ChangeNotifier {
-  BrowserController({MethodChannel? channel})
-    : _channel = channel ?? const MethodChannel('bacchus/browser') {
-    _channel.setMethodCallHandler(_onEvent);
-  }
-
-  final MethodChannel _channel;
-
+/// State of one tab, mirrored from the engine.
+class TabState {
+  TabState(this.id, {required this.private});
+  final int id;
+  final bool private;
   String url = '';
   String title = '';
   int progress = 0;
@@ -28,8 +25,44 @@ class BrowserController extends ChangeNotifier {
   bool canGoBack = false;
   bool canGoForward = false;
 
+  /// Search query sent with the next Startpage load (POST search), so the
+  /// history entry can show it even though the URL doesn't.
+  String? pendingQuery;
+
+  /// Query of the Startpage results page currently shown, if any.
+  String? query;
+
+  String get label => title.isNotEmpty ? title : (url.isEmpty ? 'New tab' : url);
+}
+
+/// Dart side of the `bacchus/browser` channel (BrowserChannel.kt): tabs and
+/// navigation. Getters like [url] refer to the selected tab.
+class BrowserController extends ChangeNotifier {
+  BrowserController({MethodChannel? channel})
+    : _channel = channel ?? const MethodChannel('bacchus/browser') {
+    _channel.setMethodCallHandler(_onEvent);
+  }
+
+  final MethodChannel _channel;
+  final Map<int, TabState> _tabs = {};
+  int? _activeId;
+
+  List<TabState> get tabs => _tabs.values.toList();
+  TabState? get active => _activeId == null ? null : _tabs[_activeId];
+  TabState? tab(int id) => _tabs[id];
+
+  String get url => active?.url ?? '';
+  String get title => active?.title ?? '';
+  int get progress => active?.progress ?? 0;
+  bool get loading => active?.loading ?? false;
+  bool get canGoBack => active?.canGoBack ?? false;
+  bool get canGoForward => active?.canGoForward ?? false;
+
   /// Called for every popup the engine blocked.
   void Function(PopupRequest request)? onPopup;
+
+  /// Called when a tab finished loading a page (for history).
+  void Function(TabState tab)? onPageLoaded;
 
   /// Raw report from the dev self-test page (JSON).
   void Function(String json)? onSelfTestReport;
@@ -37,13 +70,51 @@ class BrowserController extends ChangeNotifier {
   /// Every engine event, for the self-test debug log.
   void Function(String event, Object? arg)? onEvent;
 
-  Future<void> load(String url) => _channel.invokeMethod('load', {'url': url});
-  Future<void> openPopup(String url) =>
-      _channel.invokeMethod('openPopup', {'url': url});
-  Future<void> back() => _channel.invokeMethod('back');
-  Future<void> forward() => _channel.invokeMethod('forward');
-  Future<void> reload() => _channel.invokeMethod('reload');
-  Future<void> stop() => _channel.invokeMethod('stop');
+  Future<int> newTab({bool private = false, String? url, bool select = true}) async {
+    final id = await _channel.invokeMethod<int>('newTab', {
+      'private': private,
+      'url': url,
+      'select': select,
+    });
+    final t = TabState(id!, private: private);
+    if (url != null) t.url = url;
+    _tabs[id] = t;
+    if (select) _activeId = id;
+    notifyListeners();
+    return id;
+  }
+
+  Future<void> closeTab(int id) async {
+    await _channel.invokeMethod('closeTab', {'tab': id});
+    final closed = _tabs.remove(id);
+    if (_activeId == id) {
+      // Prefer another tab of the same kind, else any tab.
+      final same = _tabs.values.where((t) => t.private == closed?.private);
+      final next = same.isNotEmpty ? same.last : (_tabs.isEmpty ? null : _tabs.values.last);
+      _activeId = null;
+      if (next != null) await selectTab(next.id);
+    }
+    notifyListeners();
+  }
+
+  Future<void> selectTab(int id) async {
+    await _channel.invokeMethod('selectTab', {'tab': id});
+    _activeId = id;
+    notifyListeners();
+  }
+
+  /// Loads [url] in [tab] (default: selected tab). [query] marks a search, so
+  /// history can show it.
+  Future<void> load(String url, {int? tab, String? query}) {
+    final t = _tabs[tab ?? _activeId];
+    t?.pendingQuery = query;
+    return _channel.invokeMethod('load', {'tab': tab ?? _activeId, 'url': url});
+  }
+
+  Future<void> back() => _channel.invokeMethod('back', {'tab': _activeId});
+  Future<void> forward() => _channel.invokeMethod('forward', {'tab': _activeId});
+  Future<void> reload() => _channel.invokeMethod('reload', {'tab': _activeId});
+  Future<void> stop() => _channel.invokeMethod('stop', {'tab': _activeId});
 
   Future<Map<String, Object?>> deviceInfo() async {
     final m = await _channel.invokeMethod<Map>('deviceInfo');
@@ -51,33 +122,41 @@ class BrowserController extends ChangeNotifier {
   }
 
   Future<void> _onEvent(MethodCall call) async {
-    if (call.method != 'onSelfTestReport') {
-      onEvent?.call(call.method, call.arguments);
-    }
+    final args = Map<String, dynamic>.from(call.arguments as Map);
+    final id = args['tab'] as int;
+    final value = args['value'];
+    if (call.method != 'onSelfTestReport') onEvent?.call(call.method, value);
+    final t = _tabs[id];
+    if (t == null) return;
     switch (call.method) {
       case 'onSelfTestReport':
-        onSelfTestReport?.call(call.arguments as String);
+        onSelfTestReport?.call(value as String);
         return;
       case 'onAlert':
         return;
       case 'onPageStart':
-        url = call.arguments as String;
-        loading = true;
+        t.url = value as String;
+        t.loading = true;
+        if (Uri.tryParse(t.url)?.host == 'www.startpage.com' && t.url.contains('/sp/search')) {
+          if (t.pendingQuery != null) t.query = t.pendingQuery;
+        } else if (!t.url.startsWith('data:')) {
+          t.query = null;
+        }
+        if (!t.url.startsWith('data:')) t.pendingQuery = null;
       case 'onPageStop':
-        loading = false;
+        t.loading = false;
+        onPageLoaded?.call(t);
       case 'onProgress':
-        progress = call.arguments as int;
+        t.progress = value as int;
       case 'onCanGoBack':
-        canGoBack = call.arguments as bool;
+        t.canGoBack = value as bool;
       case 'onCanGoForward':
-        canGoForward = call.arguments as bool;
+        t.canGoForward = value as bool;
       case 'onTitle':
-        title = call.arguments as String;
+        t.title = value as String;
       case 'onPopupBlocked':
-        final m = Map<String, dynamic>.from(call.arguments as Map);
-        onPopup?.call(
-          PopupRequest(m['opener'] as String, m['target'] as String),
-        );
+        final m = Map<String, dynamic>.from(value as Map);
+        onPopup?.call(PopupRequest(id, m['opener'] as String, m['target'] as String));
         return;
     }
     notifyListeners();

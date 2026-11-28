@@ -10,27 +10,43 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'app_settings.dart';
 import 'browser_controller.dart';
+import 'core/store.dart';
+import 'library_screen.dart';
 import 'popup_chip.dart';
 import 'popup_policy.dart';
 import 'self_test.dart';
 import 'self_test_sheet.dart';
+import 'settings_screen.dart';
+import 'tabs_sheet.dart';
 import 'url_input.dart';
 
+/// Colors for private tabs: always dark, so a private tab is obvious.
+final privateTheme = ThemeData(
+  colorSchemeSeed: const Color(0xFF5B1A8C),
+  brightness: Brightness.dark,
+);
+
+enum _Menu { forward, reload, newTab, newPrivate, bookmark, bookmarks, history, settings, selfTest }
+
 class BrowserScreen extends StatefulWidget {
-  const BrowserScreen({super.key, this.controller});
+  const BrowserScreen({super.key, this.controller, this.store});
 
   /// Injected in tests; created on demand otherwise.
   final BrowserController? controller;
+
+  /// The encrypted store; null when it couldn't be opened (nothing is saved).
+  final Store? store;
 
   @override
   State<BrowserScreen> createState() => _BrowserScreenState();
 }
 
 class _BrowserScreenState extends State<BrowserScreen> {
-  late final BrowserController _browser =
-      widget.controller ?? BrowserController();
-  final _policy = PopupPolicy();
+  late final BrowserController _browser = widget.controller ?? BrowserController();
+  late final AppSettings _settings = AppSettings(widget.store);
+  late final PopupPolicy _policy = PopupPolicy(widget.store);
   final _address = TextEditingController();
   final _addressFocus = FocusNode();
 
@@ -38,19 +54,66 @@ class _BrowserScreenState extends State<BrowserScreen> {
   int _pendingCount = 0;
   int _silentlyBlocked = 0;
   Timer? _chipTimer;
-  late final SelfTestRun _selfTest = SelfTestRun(_browser)
+  bool _openingTab = false;
+  late final SelfTestRun _selfTest = SelfTestRun(_browser, appChecks: _appChecks)
     ..addListener(_onSelfTest);
+
+  Store? get _store => widget.store;
 
   @override
   void initState() {
     super.initState();
     _browser.addListener(_onBrowserChanged);
     _browser.onPopup = _onPopup;
+    _browser.onPageLoaded = _recordVisit;
+    final days = _settings.historyDays;
+    if (days > 0) {
+      try {
+        _store?.pruneHistory(days);
+      } on Object {
+        // Pruning again next launch is fine.
+      }
+    }
+    _ensureTab();
+  }
+
+  /// There is always at least one tab; closing the last opens a fresh one.
+  Future<void> _ensureTab() async {
+    if (_browser.tabs.isNotEmpty || _openingTab) return;
+    _openingTab = true;
+    try {
+      await _browser.newTab(url: _settings.homeUrl);
+    } on Object {
+      // No engine (tests on the host): stay empty.
+    } finally {
+      _openingTab = false;
+    }
   }
 
   void _onBrowserChanged() {
-    if (!_addressFocus.hasFocus) _address.text = _browser.url;
+    if (!_addressFocus.hasFocus) {
+      _address.text = displayUrl(_browser.url, query: _browser.active?.query);
+    }
+    if (_browser.tabs.isEmpty) _ensureTab();
     setState(() {});
+  }
+
+  void _recordVisit(TabState t) {
+    final store = _store;
+    if (store == null || t.private || _selfTest.running || !_settings.saveHistory) return;
+    final uri = Uri.tryParse(t.url);
+    if (uri == null || !(uri.scheme == 'https' || uri.scheme == 'http')) return;
+    try {
+      store.visit(t.url, t.title, query: _settings.saveQueries ? t.query : null);
+    } on Object {
+      // History is best effort; browsing goes on.
+    }
+  }
+
+  void _openPopup(PopupRequest req) {
+    if (req.target.isEmpty) return;
+    final opener = _browser.tab(req.tab);
+    _browser.newTab(url: req.target, private: opener?.private ?? false);
   }
 
   void _onPopup(PopupRequest req) {
@@ -60,7 +123,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
     switch (_policy.ruleFor(req.opener)) {
       case SitePopupRule.allow:
-        _browser.openPopup(req.target);
+        _openPopup(req);
       case SitePopupRule.block:
         setState(() => _silentlyBlocked++);
       case SitePopupRule.ask:
@@ -72,10 +135,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
         });
         // Ignored chips count as Deny.
         _chipTimer?.cancel();
-        _chipTimer = Timer(
-          const Duration(seconds: 8),
-          () => _choose(PopupChoice.deny),
-        );
+        _chipTimer = Timer(const Duration(seconds: 8), () => _choose(PopupChoice.deny));
     }
   }
 
@@ -83,10 +143,67 @@ class _BrowserScreenState extends State<BrowserScreen> {
     final req = _pending;
     _chipTimer?.cancel();
     if (req == null) return;
-    if (_policy.apply(req.opener, choice) && req.target.isNotEmpty) {
-      _browser.openPopup(req.target);
-    }
+    if (_policy.apply(req.opener, choice)) _openPopup(req);
     setState(() => _pending = null);
+  }
+
+  /// Self-test checks for the app's own storage and settings.
+  List<SelfTestResult> _appChecks() {
+    SelfTestResult r(String id, String name, bool ok, String detail, {bool info = false}) =>
+        SelfTestResult(
+          'App storage',
+          id,
+          name,
+          info ? TestStatus.info : (ok ? TestStatus.pass : TestStatus.fail),
+          detail,
+        );
+    final store = _store;
+    final out = <SelfTestResult>[
+      r(
+        'store_open',
+        'Encrypted store opened',
+        store != null,
+        store != null ? 'key from Android Keystore' : 'not available: nothing is saved',
+      ),
+    ];
+    if (store != null) {
+      try {
+        const k = 'selftest_probe';
+        final v = DateTime.now().microsecondsSinceEpoch.toString();
+        store.setSetting(k, v);
+        final back = store.settings()[k];
+        store.setSetting(k, null);
+        out.add(
+          r('store_rw', 'Store write and read back', back == v, back == v ? 'ok' : 'got $back'),
+        );
+      } on Object catch (e) {
+        out.add(r('store_rw', 'Store write and read back', false, '$e'));
+      }
+    }
+    out.add(
+      r(
+        'search',
+        'Search settings',
+        true,
+        '${_settings.searchEngine.label}, POST ${_settings.startpagePost}, '
+            'history ${_settings.saveHistory} (${_settings.historyDays}d), queries ${_settings.saveQueries}',
+        info: true,
+      ),
+    );
+    out.add(
+      r('popup_rules', 'Remembered popup rules', true, '${_policy.rules.length}', info: true),
+    );
+    final tabs = _browser.tabs;
+    out.add(
+      r(
+        'tabs',
+        'Open tabs',
+        true,
+        '${tabs.where((t) => !t.private).length} normal, ${tabs.where((t) => t.private).length} private',
+        info: true,
+      ),
+    );
+    return out;
   }
 
   void _runSelfTest() => _selfTest.start();
@@ -97,17 +214,102 @@ class _BrowserScreenState extends State<BrowserScreen> {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => SelfTestSheet(
-        run: _selfTest,
-        onOpen: _browser.load,
-        onRerun: _runSelfTest,
-      ),
+      builder: (_) => SelfTestSheet(run: _selfTest, onOpen: _browser.load, onRerun: _runSelfTest),
     );
   }
 
+  void _search(String query, {int? tab}) =>
+      _browser.load(_settings.searchFor(query), tab: tab, query: query);
+
   void _submit(String text) {
     _addressFocus.unfocus();
-    _browser.load(resolveInput(text));
+    if (text.trim().isEmpty) {
+      _browser.load(_settings.homeUrl);
+      return;
+    }
+    switch (classifyInput(text)) {
+      case GoTo(:final url):
+        _browser.load(url);
+      case Search(:final query):
+        _search(query);
+    }
+  }
+
+  void _open(String url, String? query) {
+    if (query != null) {
+      _search(query);
+    } else {
+      _browser.load(url);
+    }
+  }
+
+  void _newTab({required bool private}) {
+    _browser.newTab(url: _settings.homeUrl, private: private);
+  }
+
+  Bookmark? _currentBookmark() {
+    final t = _browser.active;
+    if (t == null || _store == null) return null;
+    try {
+      return _store!.bookmarks().where((b) => b.url == t.url && b.query == t.query).firstOrNull;
+    } on Object {
+      return null;
+    }
+  }
+
+  void _toggleBookmark() {
+    final t = _browser.active;
+    final store = _store;
+    if (t == null || store == null) return;
+    final existing = _currentBookmark();
+    try {
+      if (existing != null) {
+        store.removeBookmark(existing.id);
+      } else {
+        store.addBookmark(t.url, t.query != null ? 'Search: ${t.query}' : t.title, query: t.query);
+      }
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(existing != null ? 'Bookmark removed' : 'Bookmarked')));
+    } on Object catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Bookmark failed: $e')));
+    }
+    setState(() {});
+  }
+
+  void _push(Widget page) =>
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+
+  void _onMenu(_Menu m) {
+    switch (m) {
+      case _Menu.forward:
+        _browser.forward();
+      case _Menu.reload:
+        _browser.loading ? _browser.stop() : _browser.reload();
+      case _Menu.newTab:
+        _newTab(private: false);
+      case _Menu.newPrivate:
+        _newTab(private: true);
+      case _Menu.bookmark:
+        _toggleBookmark();
+      case _Menu.bookmarks:
+        _push(BookmarksScreen(store: _store, onOpen: _open));
+      case _Menu.history:
+        _push(HistoryScreen(store: _store, onOpen: _open));
+      case _Menu.settings:
+        _push(SettingsScreen(settings: _settings, popups: _policy));
+      case _Menu.selfTest:
+        _runSelfTest();
+    }
+  }
+
+  void _showTabs() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => TabsSheet(browser: _browser, onNewTab: _newTab),
+    );
   }
 
   @override
@@ -116,6 +318,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     _selfTest.dispose();
     _browser.removeListener(_onBrowserChanged);
     if (widget.controller == null) _browser.dispose();
+    _settings.dispose();
     _address.dispose();
     _addressFocus.dispose();
     super.dispose();
@@ -124,24 +327,38 @@ class _BrowserScreenState extends State<BrowserScreen> {
   @override
   Widget build(BuildContext context) {
     final pending = _pending;
+    final private = _browser.active?.private ?? false;
+    final toolbar = _Toolbar(
+      browser: _browser,
+      address: _address,
+      focus: _addressFocus,
+      private: private,
+      blockedCount: _silentlyBlocked,
+      tabCount: _browser.tabs.length,
+      bookmarked: _currentBookmark() != null,
+      canBookmark: _store != null && _browser.url.startsWith('http'),
+      hint: 'Search ${_settings.searchEngine.label} or type an address',
+      onSubmit: _submit,
+      onTabs: _showTabs,
+      onMenu: _onMenu,
+      selfTestRunning: _selfTest.running,
+    );
     return Scaffold(
       body: SafeArea(
         child: Column(
           children: [
-            _Toolbar(
-              browser: _browser,
-              address: _address,
-              focus: _addressFocus,
-              blockedCount: _silentlyBlocked,
-              onSubmit: _submit,
-              onSelfTest: kDevBuild ? _runSelfTest : null,
-              selfTestRunning: _selfTest.running,
-            ),
+            if (private)
+              Theme(
+                data: privateTheme,
+                child: Builder(
+                  builder: (c) =>
+                      ColoredBox(color: Theme.of(c).colorScheme.surface, child: toolbar),
+                ),
+              )
+            else
+              toolbar,
             if (_browser.loading)
-              LinearProgressIndicator(
-                value: _browser.progress / 100,
-                minHeight: 2,
-              ),
+              LinearProgressIndicator(value: _browser.progress / 100, minHeight: 2),
             Expanded(
               child: Stack(
                 children: [
@@ -151,9 +368,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                       top: 8,
                       right: 8,
                       child: PopupChip(
-                        openerHost:
-                            Uri.tryParse(pending.opener)?.host ??
-                            pending.opener,
+                        openerHost: Uri.tryParse(pending.opener)?.host ?? pending.opener,
                         targetHost: Uri.tryParse(pending.target)?.host ?? '',
                         count: _pendingCount,
                         onChoice: _choose,
@@ -174,24 +389,40 @@ class _Toolbar extends StatelessWidget {
     required this.browser,
     required this.address,
     required this.focus,
+    required this.private,
     required this.blockedCount,
+    required this.tabCount,
+    required this.bookmarked,
+    required this.canBookmark,
+    required this.hint,
     required this.onSubmit,
-    this.onSelfTest,
+    required this.onTabs,
+    required this.onMenu,
     this.selfTestRunning = false,
   });
 
   final BrowserController browser;
   final TextEditingController address;
   final FocusNode focus;
+  final bool private;
   final int blockedCount;
+  final int tabCount;
+  final bool bookmarked;
+  final bool canBookmark;
+  final String hint;
   final ValueChanged<String> onSubmit;
-
-  /// Dev builds only.
-  final VoidCallback? onSelfTest;
+  final VoidCallback onTabs;
+  final ValueChanged<_Menu> onMenu;
   final bool selfTestRunning;
 
   @override
   Widget build(BuildContext context) {
+    PopupMenuItem<_Menu> item(_Menu v, IconData icon, String label, {bool enabled = true}) =>
+        PopupMenuItem(
+          value: v,
+          enabled: enabled,
+          child: Row(children: [Icon(icon, size: 20), const SizedBox(width: 12), Text(label)]),
+        );
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
       child: Row(
@@ -212,7 +443,7 @@ class _Toolbar extends StatelessWidget {
               // Ask system keyboards not to learn what is typed here.
               enableIMEPersonalizedLearning: false,
               decoration: InputDecoration(
-                hintText: 'Search Startpage or type an address',
+                hintText: private ? 'Private: $hint' : hint,
                 isDense: true,
                 filled: true,
                 border: OutlineInputBorder(
@@ -222,27 +453,68 @@ class _Toolbar extends StatelessWidget {
                 prefixIcon: Badge(
                   isLabelVisible: blockedCount > 0,
                   label: Text('$blockedCount'),
-                  child: const Icon(Icons.shield_outlined, size: 20),
+                  child: Icon(
+                    private ? Icons.visibility_off_outlined : Icons.shield_outlined,
+                    size: 20,
+                  ),
                 ),
               ),
               onSubmitted: onSubmit,
+              onTap: () => address.selection = TextSelection(
+                baseOffset: 0,
+                extentOffset: address.text.length,
+              ),
             ),
           ),
-          if (onSelfTest != null)
-            IconButton(
-              tooltip: 'Run privacy self-test',
-              onPressed: selfTestRunning ? null : onSelfTest,
-              icon: selfTestRunning
-                  ? const SizedBox.square(
-                      dimension: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.science_outlined),
-            ),
           IconButton(
-            tooltip: browser.loading ? 'Stop' : 'Reload',
-            onPressed: browser.loading ? browser.stop : browser.reload,
-            icon: Icon(browser.loading ? Icons.close : Icons.refresh),
+            tooltip: 'Tabs',
+            onPressed: onTabs,
+            icon: Container(
+              constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                border: Border.all(color: Theme.of(context).colorScheme.onSurface, width: 1.6),
+                borderRadius: BorderRadius.circular(5),
+              ),
+              child: Text(
+                tabCount > 99 ? '∞' : '$tabCount',
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
+          PopupMenuButton<_Menu>(
+            tooltip: 'Menu',
+            onSelected: onMenu,
+            itemBuilder: (_) => [
+              item(_Menu.forward, Icons.arrow_forward, 'Forward', enabled: browser.canGoForward),
+              item(
+                _Menu.reload,
+                browser.loading ? Icons.close : Icons.refresh,
+                browser.loading ? 'Stop' : 'Reload',
+              ),
+              const PopupMenuDivider(),
+              item(_Menu.newTab, Icons.add, 'New tab'),
+              item(_Menu.newPrivate, Icons.visibility_off_outlined, 'New private tab'),
+              const PopupMenuDivider(),
+              item(
+                _Menu.bookmark,
+                bookmarked ? Icons.bookmark : Icons.bookmark_add_outlined,
+                bookmarked ? 'Remove bookmark' : 'Add bookmark',
+                enabled: canBookmark,
+              ),
+              item(_Menu.bookmarks, Icons.bookmarks_outlined, 'Bookmarks'),
+              item(_Menu.history, Icons.history, 'History'),
+              item(_Menu.settings, Icons.settings_outlined, 'Settings'),
+              if (kDevBuild) ...[
+                const PopupMenuDivider(),
+                item(
+                  _Menu.selfTest,
+                  Icons.science_outlined,
+                  selfTestRunning ? 'Self-test running…' : 'Run privacy self-test',
+                  enabled: !selfTestRunning,
+                ),
+              ],
+            ],
           ),
         ],
       ),

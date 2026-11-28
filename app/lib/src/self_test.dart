@@ -17,13 +17,7 @@ const bool kDevBuild = bool.fromEnvironment('BACCHUS_DEV');
 enum TestStatus { pass, fail, info }
 
 class SelfTestResult {
-  const SelfTestResult(
-    this.group,
-    this.id,
-    this.name,
-    this.status,
-    this.detail,
-  );
+  const SelfTestResult(this.group, this.id, this.name, this.status, this.detail);
   final String group;
   final String id;
   final String name;
@@ -34,10 +28,7 @@ class SelfTestResult {
     j['group'] as String? ?? 'Other',
     j['id'] as String? ?? '?',
     j['name'] as String? ?? '?',
-    TestStatus.values.firstWhere(
-      (s) => s.name == j['status'],
-      orElse: () => TestStatus.info,
-    ),
+    TestStatus.values.firstWhere((s) => s.name == j['status'], orElse: () => TestStatus.info),
     j['detail']?.toString() ?? '',
   );
 }
@@ -53,13 +44,9 @@ PageReport? parsePageReport(String json) {
   try {
     final m = Map<String, dynamic>.from(jsonDecode(json) as Map);
     final results = (m['results'] as List? ?? const [])
-        .map(
-          (e) => SelfTestResult.fromJson(Map<String, dynamic>.from(e as Map)),
-        )
+        .map((e) => SelfTestResult.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList();
-    final log = (m['log'] as List? ?? const [])
-        .map((e) => e.toString())
-        .toList();
+    final log = (m['log'] as List? ?? const []).map((e) => e.toString()).toList();
     return PageReport(results, log);
   } on Object {
     return null;
@@ -72,12 +59,7 @@ const _nav = 'Navigation';
 /// are gone and the harmless `keep` parameter survived.
 SelfTestResult checkStripped(String arrivedUrl) {
   final q = Uri.tryParse(arrivedUrl)?.queryParameters ?? const {};
-  final leftover = [
-    'fbclid',
-    'gclid',
-    'utm_source',
-    'mc_eid',
-  ].where(q.containsKey).toList();
+  final leftover = ['fbclid', 'gclid', 'utm_source', 'mc_eid'].where(q.containsKey).toList();
   final ok = leftover.isEmpty && q['keep'] == '1';
   return SelfTestResult(
     _nav,
@@ -124,7 +106,10 @@ enum Stage { idle, page, strip, https, done }
 /// 3. check the tracking-tagged link it follows,
 /// 4. load an http:// address and check it was upgraded.
 class SelfTestRun extends ChangeNotifier {
-  SelfTestRun(this._browser);
+  SelfTestRun(this._browser, {this.appChecks});
+
+  /// Checks of the app's own state (encrypted store, settings), run first.
+  final List<SelfTestResult> Function()? appChecks;
 
   final BrowserController _browser;
   final List<SelfTestResult> results = [];
@@ -141,9 +126,7 @@ class SelfTestRun extends ChangeNotifier {
   int count(TestStatus s) => results.where((r) => r.status == s).length;
 
   void _log(String msg) {
-    final t = _startedAt == null
-        ? 0
-        : DateTime.now().difference(_startedAt!).inMilliseconds;
+    final t = _startedAt == null ? 0 : DateTime.now().difference(_startedAt!).inMilliseconds;
     log.add('+${t}ms $msg');
   }
 
@@ -159,6 +142,15 @@ class SelfTestRun extends ChangeNotifier {
       device = {'error': '$e'};
     }
     _log('device $device');
+    try {
+      final app = appChecks?.call() ?? const [];
+      results.addAll(app);
+      for (final r in app) {
+        _log('app ${r.id} ${r.status.name} ${r.detail}');
+      }
+    } on Object catch (e) {
+      results.add(SelfTestResult('App', 'app_checks', 'App checks ran', TestStatus.fail, '$e'));
+    }
     _browser.onSelfTestReport = _onReport;
     _browser.onEvent = (e, a) {
       if (e != 'onProgress') _log('engine $e ${_short(a)}');
@@ -166,12 +158,7 @@ class SelfTestRun extends ChangeNotifier {
     _browser.removeListener(_onBrowser);
     _browser.addListener(_onBrowser);
     final html = await rootBundle.loadString('assets/selftest.html');
-    final dataUrl = Uri.dataFromString(
-      html,
-      mimeType: 'text/html',
-      encoding: utf8,
-      base64: true,
-    );
+    final dataUrl = Uri.dataFromString(html, mimeType: 'text/html', encoding: utf8, base64: true);
     _enter(Stage.page);
     await _browser.load(dataUrl.toString());
   }
@@ -300,9 +287,7 @@ class SelfTestRun extends ChangeNotifier {
         group = r.group;
         b.writeln('== $group ==');
       }
-      b.writeln(
-        '[${r.status.name.toUpperCase()}] ${r.name} (${r.id}): ${r.detail}',
-      );
+      b.writeln('[${r.status.name.toUpperCase()}] ${r.name} (${r.id}): ${r.detail}');
     }
     b
       ..writeln()
@@ -317,15 +302,4 @@ class SelfTestRun extends ChangeNotifier {
     _browser.removeListener(_onBrowser);
     super.dispose();
   }
-}
-
-/// Saves text through the system file picker (Android). Returns false if the
-/// user cancelled.
-Future<bool> saveTextFile(String name, String text) async {
-  const ch = MethodChannel('bacchus/files');
-  return await ch.invokeMethod<bool>('saveText', {
-        'name': name,
-        'text': text,
-      }) ??
-      false;
 }

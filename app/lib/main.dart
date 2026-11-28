@@ -5,13 +5,18 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'src/browser_screen.dart';
+import 'src/core/store.dart';
 
-void main() {
-  runApp(const BacchusApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final store = await Store.openOnDevice();
+  runApp(BacchusApp(store: store));
 }
 
 class BacchusApp extends StatelessWidget {
-  const BacchusApp({super.key});
+  const BacchusApp({super.key, this.store});
+
+  final Store? store;
 
   static const _seed = Color(0xFF8E2BD6); // grape purple from the icon
 
@@ -22,7 +27,7 @@ class BacchusApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: ThemeData(colorSchemeSeed: _seed, brightness: Brightness.light),
       darkTheme: ThemeData(colorSchemeSeed: _seed, brightness: Brightness.dark),
-      home: const BrowserScreen(),
+      home: BrowserScreen(store: store),
     );
   }
 }

@@ -1,0 +1,74 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+import 'package:flutter/foundation.dart';
+
+import 'core/store.dart';
+import 'search.dart';
+
+/// App settings, kept in the encrypted store (or only in memory when the
+/// store isn't available, e.g. in widget tests).
+class AppSettings extends ChangeNotifier {
+  AppSettings([this._store]) {
+    try {
+      _values.addAll(_store?.settings() ?? const {});
+    } on Object {
+      // A broken store must not stop the browser from starting.
+    }
+  }
+
+  final Store? _store;
+  final Map<String, String> _values = {};
+
+  /// Whether settings survive a restart (false without a store).
+  bool get persistent => _store != null;
+
+  String? _get(String key) => _values[key];
+
+  void _set(String key, String? value) {
+    if (value == null) {
+      _values.remove(key);
+    } else {
+      _values[key] = value;
+    }
+    try {
+      _store?.setSetting(key, value);
+    } on Object {
+      // Kept in memory for this session.
+    }
+    notifyListeners();
+  }
+
+  bool _bool(String key, bool def) => switch (_get(key)) {
+    'true' => true,
+    'false' => false,
+    _ => def,
+  };
+
+  SearchEngine get searchEngine => SearchEngine.byName(_get('search_engine'));
+  set searchEngine(SearchEngine e) => _set('search_engine', e.name);
+
+  /// Startpage searches are sent as POST so the query is in no URL.
+  bool get startpagePost => _bool('startpage_post', true);
+  set startpagePost(bool v) => _set('startpage_post', '$v');
+
+  /// Record visited pages (normal tabs only; private tabs never are).
+  bool get saveHistory => _bool('save_history', true);
+  set saveHistory(bool v) => _set('save_history', '$v');
+
+  /// Keep search terms with the history entry of a results page.
+  bool get saveQueries => _bool('save_queries', true);
+  set saveQueries(bool v) => _set('save_queries', '$v');
+
+  /// Days of history to keep; 0 keeps everything.
+  int get historyDays => int.tryParse(_get('history_days') ?? '') ?? 90;
+  set historyDays(int v) => _set('history_days', '$v');
+
+  static const historyChoices = [1, 7, 30, 90, 365, 0];
+
+  String get homeUrl => searchEngine.home;
+
+  /// URL to load for a search typed in the address bar.
+  String searchFor(String query) => searchUrl(searchEngine, query, startpagePost: startpagePost);
+}

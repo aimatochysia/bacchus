@@ -55,11 +55,7 @@ class PopupChip extends StatelessWidget {
               if (targetHost.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(left: 26, top: 2),
-                  child: Text(
-                    targetHost,
-                    style: text.bodySmall,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                  child: Text(targetHost, style: text.bodySmall, overflow: TextOverflow.ellipsis),
                 ),
               Wrap(
                 alignment: WrapAlignment.end,
