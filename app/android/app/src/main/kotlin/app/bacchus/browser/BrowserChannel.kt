@@ -20,6 +20,11 @@ import org.mozilla.geckoview.GeckoSession.PromptDelegate.PromptResponse
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.GeckoWebExecutor
+import org.mozilla.geckoview.SessionTextInput
+import android.content.res.Configuration
+import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import org.mozilla.geckoview.StorageController
 import org.mozilla.geckoview.WebRequest
 import org.mozilla.geckoview.WebResponse
@@ -53,13 +58,25 @@ class BrowserChannel(
 
     private class Tab(val id: Int, val private: Boolean, val session: GeckoSession) {
         var url: String? = null
+        var input: InputConnection? = null
     }
+
+    /** Built-in (Rust) keyboard instead of the system one (PLAN.md 3.9). */
+    private var builtInKeyboard = true
+
+    private fun physicalKeyboard(): Boolean {
+        val c = appContext.resources.configuration
+        return c.keyboard != Configuration.KEYBOARD_NOKEYS && c.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
+    }
+
+    private fun useBuiltIn() = builtInKeyboard && !physicalKeyboard()
 
     private val channel = MethodChannel(messenger, "bacchus/browser")
     private val tabs = LinkedHashMap<Int, Tab>()
     private var nextId = 1
     private var selected: Int? = null
     private var view: GeckoView? = null
+    private val appContext = runtimeContext
     private val downloads = Downloads(runtimeContext) { m, a -> channel.invokeMethod(m, a) }
     private val executor by lazy { GeckoWebExecutor(runtime) }
     private val dark = DarkMode(runtime)
@@ -121,6 +138,47 @@ class BrowserChannel(
 
     private fun wire(tab: Tab) {
         val s = tab.session
+        // Text input: with the built-in keyboard, the system keyboard is never
+        // asked to show; Flutter draws the Rust keyboard and sends text back
+        // through an InputConnection, like an IME would.
+        val systemInput: SessionTextInput.Delegate? = s.textInput.delegate
+        s.textInput.delegate = object : SessionTextInput.Delegate {
+            override fun restartInput(session: GeckoSession, reason: Int) {
+                tab.input = null
+                systemInput?.restartInput(session, reason)
+            }
+
+            override fun showSoftInput(session: GeckoSession) {
+                if (useBuiltIn()) {
+                    tab.input = session.textInput.onCreateInputConnection(EditorInfo())
+                    emit(tab, "onKeyboard", true)
+                } else {
+                    systemInput?.showSoftInput(session)
+                }
+            }
+
+            override fun hideSoftInput(session: GeckoSession) {
+                tab.input = null
+                emit(tab, "onKeyboard", false)
+                systemInput?.hideSoftInput(session)
+            }
+
+            override fun updateSelection(session: GeckoSession, selStart: Int, selEnd: Int, compositionStart: Int, compositionEnd: Int) {
+                systemInput?.updateSelection(session, selStart, selEnd, compositionStart, compositionEnd)
+            }
+
+            override fun updateExtractedText(
+                session: GeckoSession,
+                request: android.view.inputmethod.ExtractedTextRequest,
+                text: android.view.inputmethod.ExtractedText,
+            ) {
+                systemInput?.updateExtractedText(session, request, text)
+            }
+
+            override fun updateCursorAnchorInfo(session: GeckoSession, info: android.view.inputmethod.CursorAnchorInfo) {
+                systemInput?.updateCursorAnchorInfo(session, info)
+            }
+        }
         s.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
                 tab.url = url
@@ -352,6 +410,24 @@ class BrowserChannel(
                     { result.success(true) },
                     { e -> result.error("forget", e?.message, null) },
                 )
+            }
+            "setBuiltInKeyboard" -> { builtInKeyboard = call.argument<Boolean>("on") != false; result.success(physicalKeyboard()) }
+            "kbCommit", "kbDelete", "kbEnter" -> {
+                val tab = target(call)
+                val ic = tab?.input ?: tab?.session?.textInput?.onCreateInputConnection(EditorInfo())?.also { tab.input = it }
+                if (ic == null) return result.success(false)
+                when (call.method) {
+                    "kbCommit" -> ic.commitText(call.argument<String>("text") ?: "", 1)
+                    "kbDelete" -> {
+                        val sel = ic.getSelectedText(0)
+                        if (!sel.isNullOrEmpty()) ic.commitText("", 1) else ic.deleteSurroundingTextInCodePoints(1, 0)
+                    }
+                    else -> {
+                        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+                        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+                    }
+                }
+                result.success(true)
             }
             "darkConfig" -> {
                 @Suppress("UNCHECKED_CAST")

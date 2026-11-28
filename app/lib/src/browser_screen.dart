@@ -20,6 +20,7 @@ import 'core/native.dart';
 import 'core/store.dart';
 import 'downloads.dart';
 import 'downloads_sheet.dart';
+import 'keyboard.dart';
 import 'library_screen.dart';
 import 'popup_chip.dart';
 import 'popup_policy.dart';
@@ -109,6 +110,12 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   Store? get _store => widget.store;
 
+  bool _physicalKeyboard = false;
+  bool get _builtInKeyboard =>
+      _settings.builtInKeyboard && !_physicalKeyboard && widget.vault != null;
+  bool get _showKeyboard =>
+      _builtInKeyboard && (_addressFocus.hasFocus || (_browser.active?.keyboard ?? false));
+
   @override
   void initState() {
     super.initState();
@@ -131,8 +138,22 @@ class _BrowserScreenState extends State<BrowserScreen> {
       }
     }
     _shields.push();
+    _syncKeyboard();
+    _addressFocus.addListener(() {
+      if (_addressFocus.hasFocus) _syncKeyboard();
+      setState(() {});
+    });
     _shields.pushDark();
     _ensureTab().then((_) => _updateListsIfDue());
+  }
+
+  Future<void> _syncKeyboard() async {
+    try {
+      _physicalKeyboard = await _browser.setBuiltInKeyboard(_settings.builtInKeyboard);
+    } on Object {
+      _physicalKeyboard = false;
+    }
+    if (mounted) setState(() {});
   }
 
   Future<void> _updateListsIfDue({bool force = false}) async {
@@ -751,6 +772,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
             onUpdateLists: () => _updateListsIfDue(force: true),
             lock: widget.lock,
             onDarkChanged: _shields.pushDark,
+            onKeyboardChanged: _syncKeyboard,
           ),
         );
       case _Menu.selfTest:
@@ -802,6 +824,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       onMenu: _onMenu,
       hasVault: widget.vault != null,
       darkPages: _settings.darkPages,
+      builtInKeyboard: _builtInKeyboard,
       selfTestRunning: _selfTest.running,
     );
     return Scaffold(
@@ -852,6 +875,31 @@ class _BrowserScreenState extends State<BrowserScreen> {
                 ],
               ),
             ),
+            if (_showKeyboard)
+              RustKeyboard(
+                core: NativeCore.load(),
+                onInsert: (t) => _addressFocus.hasFocus
+                    ? editController(_address, insert: t)
+                    : _browser.kbCommit(t),
+                onDelete: () => _addressFocus.hasFocus
+                    ? editController(_address, delete: true)
+                    : _browser.kbDelete(),
+                onSubmit: () {
+                  if (_addressFocus.hasFocus) {
+                    _submit(_address.text);
+                  } else {
+                    _browser.kbEnter();
+                  }
+                },
+                onHide: () {
+                  if (_addressFocus.hasFocus) {
+                    _addressFocus.unfocus();
+                  } else {
+                    _browser.hidePageKeyboard();
+                  }
+                  setState(() {});
+                },
+              ),
           ],
         ),
       ),
@@ -876,6 +924,7 @@ class _Toolbar extends StatelessWidget {
     required this.onMenu,
     required this.hasVault,
     required this.darkPages,
+    required this.builtInKeyboard,
     this.selfTestRunning = false,
   });
 
@@ -894,6 +943,7 @@ class _Toolbar extends StatelessWidget {
   final ValueChanged<_Menu> onMenu;
   final bool hasVault;
   final bool darkPages;
+  final bool builtInKeyboard;
   final bool selfTestRunning;
 
   @override
@@ -917,7 +967,7 @@ class _Toolbar extends StatelessWidget {
             child: TextField(
               controller: address,
               focusNode: focus,
-              keyboardType: TextInputType.url,
+              keyboardType: builtInKeyboard ? TextInputType.none : TextInputType.url,
               textInputAction: TextInputAction.go,
               autocorrect: false,
               enableSuggestions: false,

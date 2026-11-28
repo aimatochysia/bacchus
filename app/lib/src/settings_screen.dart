@@ -20,7 +20,10 @@ class SettingsScreen extends StatelessWidget {
     required this.onUpdateLists,
     this.lock,
     this.onDarkChanged,
+    this.onKeyboardChanged,
   });
+
+  final VoidCallback? onKeyboardChanged;
 
   /// Called after a dark mode setting changed, to update open pages.
   final VoidCallback? onDarkChanged;
@@ -174,6 +177,19 @@ class SettingsScreen extends StatelessWidget {
                     onChangeEnd: (_) => onDarkChanged?.call(),
                   ),
                 ),
+              SwitchListTile(
+                secondary: const Icon(Icons.keyboard_outlined),
+                title: const Text('Built-in keyboard'),
+                subtitle: const Text(
+                  'Type in pages and the address bar without the system keyboard, '
+                  'so no keyboard app sees what you type. Off while a physical keyboard is connected.',
+                ),
+                value: s.builtInKeyboard,
+                onChanged: (v) {
+                  s.builtInKeyboard = v;
+                  onKeyboardChanged?.call();
+                },
+              ),
               section('Security'),
               if (lock != null) ...[
                 SwitchListTile(

@@ -25,6 +25,9 @@ class TabState {
   bool canGoBack = false;
   bool canGoForward = false;
 
+  /// A page input has focus and wants the built-in keyboard.
+  bool keyboard = false;
+
   /// Requests Shields blocked on the current page.
   int blocked = 0;
 
@@ -154,6 +157,20 @@ class BrowserController extends ChangeNotifier {
   /// Clears cookies, storage and cache of one site (base domain).
   Future<void> forgetSite(String host) => _channel.invokeMethod('forgetSite', {'host': host});
 
+  /// Returns true if a physical keyboard is connected.
+  Future<bool> setBuiltInKeyboard(bool on) async =>
+      await _channel.invokeMethod<bool>('setBuiltInKeyboard', {'on': on}) ?? false;
+  Future<void> kbCommit(String text) =>
+      _channel.invokeMethod('kbCommit', {'tab': _activeId, 'text': text});
+  Future<void> kbDelete() => _channel.invokeMethod('kbDelete', {'tab': _activeId});
+  Future<void> kbEnter() => _channel.invokeMethod('kbEnter', {'tab': _activeId});
+
+  /// Hides the built-in keyboard for the page without blurring the input.
+  void hidePageKeyboard() {
+    active?.keyboard = false;
+    notifyListeners();
+  }
+
   Future<void> darkConfig(Map<String, Object?> config) =>
       _channel.invokeMethod('darkConfig', config);
   Future<void> shieldsUpdate() => _channel.invokeMethod('shieldsUpdate');
@@ -252,6 +269,8 @@ class BrowserController extends ChangeNotifier {
         t.canGoBack = value as bool;
       case 'onCanGoForward':
         t.canGoForward = value as bool;
+      case 'onKeyboard':
+        t.keyboard = value as bool;
       case 'onBlocked':
         t.blocked = value as int;
       case 'onTitle':

@@ -8,6 +8,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use std::path::PathBuf;
 
+use bacchus_keyboard::{Action, Key, Keyboard};
 use bacchus_lists::Lists;
 use bacchus_store::{PopupRule, SiteSettings, Store};
 use bacchus_vault::{KdfParams, NewLogin, Vault};
@@ -19,6 +20,35 @@ struct State {
     lists: Lists,
     lists_dir: Option<PathBuf>,
     vault: Option<(Vault, PathBuf)>,
+    keyboard: Option<Keyboard>,
+}
+
+fn key_id(k: &Key) -> &'static str {
+    match k {
+        Key::Char(_) => "char",
+        Key::Shift => "shift",
+        Key::Backspace => "backspace",
+        Key::Space => "space",
+        Key::Enter => "enter",
+        Key::ToggleSymbols => "symbols",
+    }
+}
+
+fn keyboard_json(kb: &Keyboard) -> Value {
+    let rows: Vec<Vec<Value>> = kb
+        .rows()
+        .iter()
+        .map(|r| {
+            r.iter()
+                .map(|k| json!({"kind": key_id(k), "label": k.label(kb.shift())}))
+                .collect()
+        })
+        .collect();
+    json!({
+        "rows": rows,
+        "shift": format!("{:?}", kb.shift()).to_lowercase(),
+        "layer": format!("{:?}", kb.layer()).to_lowercase(),
+    })
 }
 
 fn save_vault(v: &Vault, path: &std::path::Path) -> Result<(), String> {
@@ -431,6 +461,43 @@ fn dispatch(method: &str, a: &Value) -> R {
                 "pin_hash": pin_ok,
                 "kdf_default": format!("argon2id m={} KiB t={} p={}", KdfParams::DEFAULT.m_kib, KdfParams::DEFAULT.t, KdfParams::DEFAULT.p),
             }))
+        }
+        // On-screen keyboard (docs/PLAN.md 3.9). Keys are addressed by row and
+        // column of the last layout returned.
+        "keyboard.reset" => {
+            let kb = match opt_s(a, "mode") {
+                Some("pin") => Keyboard::pin(),
+                _ => Keyboard::text(),
+            };
+            let j = keyboard_json(&kb);
+            state().as_mut().expect("state").keyboard = Some(kb);
+            Ok(j)
+        }
+        "keyboard.layout" => {
+            let mut g = state();
+            let st = g.as_mut().expect("state");
+            Ok(keyboard_json(
+                st.keyboard.get_or_insert_with(Keyboard::text),
+            ))
+        }
+        "keyboard.press" => {
+            let (r, c) = (u(a, "row")? as usize, u(a, "col")? as usize);
+            let mut g = state();
+            let st = g.as_mut().expect("state");
+            let kb = st.keyboard.get_or_insert_with(Keyboard::text);
+            let key = kb
+                .rows()
+                .get(r)
+                .and_then(|row| row.get(c).cloned())
+                .ok_or("no such key")?;
+            let action = match kb.press(&key) {
+                Action::Insert(t) => json!({"action": "insert", "text": t}),
+                Action::DeleteBackward => json!({"action": "delete"}),
+                Action::Submit => json!({"action": "submit"}),
+                Action::Redraw => json!({"action": "redraw"}),
+                Action::SecretLen(n) => json!({"action": "secret", "len": n}),
+            };
+            Ok(json!({"result": action, "layout": keyboard_json(kb)}))
         }
         "pin.hash" => Ok(json!(bacchus_vault::hash_pin(s(a, "pin")?))),
         "pin.verify" => Ok(json!(bacchus_vault::verify_pin(

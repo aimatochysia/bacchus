@@ -102,6 +102,10 @@ class AppSettings extends ChangeNotifier {
   int get darkSepia => int.tryParse(_get('dark_sepia') ?? '') ?? 0;
   set darkSepia(int v) => _set('dark_sepia', '$v');
 
+  /// Use the built-in Rust keyboard when no physical keyboard is connected.
+  bool get builtInKeyboard => _bool('builtin_keyboard', true);
+  set builtInKeyboard(bool v) => _set('builtin_keyboard', '$v');
+
   /// App lock with PIN (and fingerprint), on by default.
   bool get appLock => _bool('app_lock', true);
   set appLock(bool v) => _set('app_lock', '$v');

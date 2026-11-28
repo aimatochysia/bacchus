@@ -80,4 +80,22 @@ void main() {
     expect(lock.waitLeft, isNotNull);
     expect(await lock.tryPin('1234'), isFalse, reason: 'blocked while waiting');
   }, skip: skip);
+
+  test('keyboard through FFI', () {
+    final core = NativeCore.load(path: lib.absolute.path);
+    final l = Map<String, dynamic>.from(core.call('keyboard.reset', {'mode': 'text'}) as Map);
+    final rows = (l['rows'] as List).cast<List>();
+    expect(rows.first.first['label'], 'Q', reason: 'starts capitalized');
+    Map<String, dynamic> press(int r, int c) => Map<String, dynamic>.from(
+      (core.call('keyboard.press', {'row': r, 'col': c}) as Map)['result'] as Map,
+    );
+    expect(press(0, 0), {'action': 'insert', 'text': 'Q'});
+    // Shift is the first key of the third row; the next letter is uppercase.
+    expect(rows[2].first['kind'], 'shift');
+    expect(press(2, 0)['action'], 'redraw');
+    expect(press(0, 1), {'action': 'insert', 'text': 'W'});
+    expect(press(0, 1), {'action': 'insert', 'text': 'w'});
+    expect(press(2, rows[2].length - 1)['action'], 'delete');
+    expect(() => core.call('keyboard.press', {'row': 99, 'col': 0}), throwsA(isA<CoreError>()));
+  }, skip: skip);
 }
