@@ -21,17 +21,23 @@ This document is the plan only. No code has been written yet.
    - A **strict popup blocker** with a small, non-blocking notification and per-site memory.
    - Gecko's own Enhanced Tracking Protection (strict), Total Cookie Protection,
      HTTPS-Only mode, Global Privacy Control, fingerprinting protection.
+   - **Cookie consent banner blocking** (auto-reject, then hide what is left).
+   - **Tracking pixels and link tracking**: blocks spy pixels (including the email-style
+     ones in webmail) and strips tracking parameters from links.
 3. **Built-in dark mode** (Dark Reader engine), toggleable globally and per site.
 4. **Encrypted local password vault**: saves and fills logins inside the browser,
    encrypted with a master password, exportable and importable.
 5. **"Delete everything" (burn) button**: one tap wipes all browsing data and tabs.
 6. **Normal and private tabs**, side by side.
+7. **Private search by default**: Startpage, with history and bookmarks encrypted on the
+   device.
 
 ### Non-goals (for v1)
 
 - Sync of any kind (no server means no sync; export/import covers moving devices).
-- iOS or desktop. GeckoView only exists for Android. The README says "multiplatform";
-  see open question Q1.
+- iOS or desktop. **Bacchus is Android only** (decided). GeckoView only exists for
+  Android, and good privacy browsers already exist on other platforms.
+- Google Safe Browsing (decided: never on; see section 3.7 for the local alternative).
 - Acting as a system-wide Android Autofill provider for other apps (possible later).
 - Third-party WebExtension installs from addons.mozilla.org (possible later, see Q7).
 
@@ -91,7 +97,7 @@ This document is the plan only. No code has been written yet.
   - Telemetry and remote features off: no `telemetryDelegate`, crash handler not
     registered, and prefs such as `toolkit.telemetry.*`, `datareporting.*`,
     `network.captive-portal-service.enabled`, `network.connectivity-service.enabled`,
-    `browser.safebrowsing.*` (see Q4), `dom.push.enabled` set via a bundled
+    `browser.safebrowsing.*` (always off, see section 3.7), `dom.push.enabled` set via a bundled
     `geckoview-config.yaml` / user prefs.
 
 ### 2.2 UI: Flutter shell
@@ -158,6 +164,46 @@ Where the adblock engine runs is decided in M0 (Q3):
 Per-site toggle: "Shields down for this site" stored in `sitesettings` and checked
 first. The toolbar shows a shield icon with a blocked-count badge; tapping it opens a
 DuckDuckGo-style privacy panel (what was blocked, toggles for this site).
+
+### 3.1a Cookie consent banners
+
+Two layers, so most banners are refused rather than just hidden:
+
+1. **Gecko cookie banner handling** (the engine behind Firefox's "Cookie Banner
+   Reduction"): set `cookieBannerHandlingMode = REJECT` (and the same for private
+   tabs). For supported consent platforms it clicks "Reject all" or sets the reject
+   cookie, so sites record that you said no.
+2. **Cosmetic and network rules** for everything else: EasyList Cookie and the uBlock
+   "Annoyances: cookie notices" list in adblock-rust hide the remaining banners and
+   block consent-platform scripts.
+
+If hiding a banner breaks a site (scroll locked, page greyed out), the shields panel has
+"Show cookie banners on this site".
+
+### 3.1b Tracking pixels, link tracking, referrers
+
+- **Spy pixels**: 1×1 tracking images and beacons are blocked by EasyPrivacy rules and
+  ETP. In webmail (Gmail, Outlook, Proton web) the same rules block known email-tracking
+  pixel hosts when an email loads its images. Gmail proxies images through Google, which
+  hides your IP but still tells the sender the email was opened; an optional
+  **"Block remote images in webmail"** toggle covers that case. Limitation: this protects
+  webmail opened in Bacchus, not separate email apps.
+- **Link tracking**: Gecko query stripping (`queryParameterStrippingEnabled`) plus
+  adblock-rust `$removeparam` rules remove `utm_*`, `fbclid`, `gclid`, `mc_eid` and
+  similar from URLs. Known redirect wrappers (e.g. `google.com/url?q=`) are unwrapped.
+- **Referrers**: cross-site referrers are trimmed to the origin
+  (`network.http.referer.XOriginTrimmingPolicy = 2`).
+- **Third-party cookies**: blocked for trackers and partitioned for everything else
+  (Total Cookie Protection), so sites can't follow you around even when cookies work.
+
+### 3.1c Fingerprinting
+
+- Default: Gecko's fingerprinting protection (`fingerprintingProtection`), which randomizes
+  canvas reads and hides or normalizes high-entropy signals with little breakage.
+- "Strict" option: `privacy.resistFingerprinting` (same as Tor Browser's base): fixed
+  timezone UTC, rounded window size, spoofed hardware values. Stronger, breaks some sites;
+  can be turned off per site.
+- Fingerprinting scripts on known lists are blocked outright by ETP.
 
 Filter lists are **downloaded from their publishers at runtime** (and on first launch),
 not bundled as source, which keeps licensing simple (section 6). A small snapshot may be
@@ -280,8 +326,8 @@ animation. It:
 2. Calls `GeckoRuntime.storageController.clearData(ClearFlags.ALL)`: cookies, cache,
    site storage, permissions, history in Gecko, auth sessions.
 3. Clears Bacchus's own history, tab state and download list, and the app's cache dirs.
-4. Optionally (checkboxes, unchecked by default): site settings, and the **password
-   vault** (requires master password to confirm). See Q8.
+4. Optionally (checkboxes, unchecked by default): site settings, bookmarks, and the
+   **password vault** (requires master password to confirm).
 
 Extras: "Burn on exit" setting, and per-site "Forget this site" in the shields panel.
 
@@ -289,10 +335,45 @@ Extras: "Burn on exit" setting, and per-site "Forget this site" in the shields p
 
 - Tab switcher with separate Normal and Private groups; private tabs are burned when the
   last one closes.
-- Default search engine DuckDuckGo; others selectable (Brave Search, Startpage, Mojeek,
-  custom). Search suggestions **off** by default (they send keystrokes to the engine).
-- Bookmarks and history stored locally (SQLite), included in the burn.
+- **Default search engine: Startpage** (decided). Others selectable: DuckDuckGo, Brave
+  Search, Mojeek, custom.
+  - Startpage needs no integration or API: it is a search URL, like any engine. We send
+    the query as an **HTTP POST** (Startpage supports this), so the search terms never
+    appear in the URL. That keeps them out of the Referer header sent to result sites
+    and out of Gecko's session history.
+  - Search suggestions are **off** by default (they send each keystroke to the engine).
+  - Startpage's own settings (dark theme, family filter, etc.) are saved as a Startpage
+    cookie; Bacchus keeps that one cookie through a burn only if the user chooses.
+- **Bookmarks and history, encrypted locally** (see section 3.7).
 - Downloads via GeckoView's download handling into the user-selected folder.
+
+### 3.7 Encrypted history and bookmarks; phishing protection
+
+**Storage.** Bacchus keeps its own history and bookmarks (GeckoView reports visits via
+`HistoryDelegate`; it doesn't store them for us). They live in a small SQLite database
+encrypted with **SQLCipher** (AES-256, whole-file encryption), separate from the vault:
+
+- The database key is random and wrapped by an **Android Keystore** key, so history and
+  bookmarks open without typing a password each launch but can't be read off the device
+  or from a backup.
+- Optional "Lock history and bookmarks with the vault": the key is wrapped by the vault
+  key instead, so they need the master password or biometrics, like passwords.
+- History settings: keep for N days / until burn / never record. "Don't save search
+  queries in history" is on by default (the Startpage POST already keeps them out of URLs;
+  this also drops the result page entry).
+- Bookmarks are **not** removed by the burn button unless that checkbox is ticked (same
+  pattern as the vault, decided). History is.
+- Export bookmarks as standard HTML bookmarks file; import from Firefox / Chrome HTML.
+
+Gecko's own profile data (cookies, cache, site storage) stays in Gecko's profile
+directory, protected by Android's file-based encryption, and is wiped by the burn button.
+
+**Phishing and malware protection without Google.** Safe Browsing stays off (decided).
+Instead, adblock-rust loads local blocklists such as the uBlock "Badware risks" list and
+the Phishing URL Blocklist. Every check happens on the device; nothing is sent anywhere.
+Matches show a full-page warning with "Go back" / "Continue anyway". This is weaker than
+Safe Browsing against brand-new phishing sites, which is the tradeoff for not asking
+Google about URLs.
 
 ---
 
@@ -367,13 +448,18 @@ Mozilla GeckoView" in About is fine.
 
 **M1 — Minimal private browser**
 - Single GeckoRuntime with hardened prefs, telemetry off.
-- Tabs (normal + private), URL bar, search, back/forward/reload, downloads.
+- Tabs (normal + private), URL bar, Startpage search via POST, back/forward/reload,
+  downloads.
+- Encrypted history and bookmarks (SQLCipher + Keystore).
 - Settings screen skeleton, `sitesettings` store.
 - CI: build APK, Rust + Flutter tests, tracker/dependency check.
 
 **M2 — Shields**
 - ETP strict + HTTPS-Only + GPC wired to settings.
 - adblock-rust network + cosmetic blocking, filter-list updater.
+- Cookie banner auto-reject + cookie-notice lists; query stripping, referrer trimming,
+  webmail remote-image toggle; fingerprinting default + strict option.
+- Local phishing/malware blocklists with a warning page.
 - Shields panel with blocked counts and per-site toggle.
 - Strict popup blocker with the top-right chip and per-site memory.
 
@@ -398,15 +484,13 @@ Mozilla GeckoView" in About is fine.
 
 ## 8. Open questions
 
-1. **Platforms.** The README says "multiplatform", but GeckoView is Android only. Is v1
-   Android only? (Desktop would mean a different engine or a real Firefox fork.)
+1. ~~**Platforms.**~~ **Decided: Android only.** (README should be updated to say so.)
 2. **Flutter vs native UI.** Keep Flutter if the M0 spike shows smooth scrolling and
    correct keyboard handling; otherwise go native Kotlin/Compose for the browser screen.
    OK to decide based on the spike?
 3. **Adblock placement.** WASM-in-extension vs native Rust, decided by M0 measurements.
-4. **Safe Browsing.** Google Safe Browsing protects against phishing/malware but contacts
-   Google (hashed URL prefixes, list updates). Off by default, on by default, or not
-   offered?
+4. ~~**Safe Browsing.**~~ **Decided: always off**, replaced by local blocklists
+   (section 3.7). Default search engine is Startpage.
 5. **Fingerprinting.** Gecko's `resistFingerprinting` is strongest but breaks some sites
    (time zone, canvas, window size). Use the lighter fingerprinting protection by
    default and offer "strict" as an option?
@@ -415,7 +499,7 @@ Mozilla GeckoView" in About is fine.
    flows)?
 7. **Extra extensions.** Should users be able to install their own add-ons later
    (e.g. uBlock Origin), or keep Bacchus closed to built-ins only?
-8. **Burn scope.** Should "Delete everything" also delete the password vault by default,
-   or keep it behind an explicit checkbox (current plan)?
+8. ~~**Burn scope.**~~ **Decided: the vault (and bookmarks) are only deleted when their
+   checkbox is ticked.**
 9. **License.** MPL-2.0 (recommended) or GPLv3?
 10. **Name/branding and app id.** `app.bacchus.browser`? Icon?

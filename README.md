@@ -1,2 +1,2 @@
 # bacchus
-privacy focused multiplatform web browser
+Privacy-focused web browser for Android, built on GeckoView. See [docs/PLAN.md](docs/PLAN.md).
