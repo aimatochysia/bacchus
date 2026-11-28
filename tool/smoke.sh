@@ -27,6 +27,8 @@ timeout 20 adb shell dumpsys activity activities | grep -E "mResumedActivity|top
 echo "---- crash and app log ----"
 grep -E "AndroidRuntime|FATAL|F DEBUG|F libc|Abort message|backtrace|#[0-9]{2} pc|flutter|Gecko|bacchus|Exception|Caused by|ANR" smoke/logcat.txt \
   | grep -v -E "chatty|GnssLocation" | tail -n 400
+echo "---- engine and extension start ----"
+grep -E " (bacchus-app|bacchus-shields|bacchus-dark)( *):|\[bacchus-(shields|dark)\] (port|background|connectNative|no config)" smoke/logcat.txt | head -n 40 || true
 # A Java crash in the app process counts even if Android restarted it.
 if grep -q "FATAL EXCEPTION.*" smoke/logcat.txt && grep -A2 "FATAL EXCEPTION" smoke/logcat.txt | grep -q "Process: $pkg"; then
   ok=0

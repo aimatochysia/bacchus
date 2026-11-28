@@ -75,8 +75,17 @@ class MainActivity : FlutterFragmentActivity() {
         if (burnOnExit) ExitService.set(applicationContext, true)
     }
 
+    /** The engine [browser] was made for. */
+    private var configured: FlutterEngine? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // Seen on first start: called twice for the same engine. A second
+        // BrowserChannel would install the built-in extensions again and race
+        // the first for their ports, leaving Shields and dark mode deaf.
+        android.util.Log.i("bacchus-app", "configureFlutterEngine ${System.identityHashCode(flutterEngine)}, again ${configured === flutterEngine}")
+        if (configured === flutterEngine) return
+        configured = flutterEngine
         val runtime = BacchusRuntime.get(applicationContext)
         val channel = BrowserChannel(flutterEngine.dartExecutor.binaryMessenger, runtime, applicationContext)
         browser = channel
@@ -288,6 +297,7 @@ class MainActivity : FlutterFragmentActivity() {
     override fun onDestroy() {
         browser?.close()
         browser = null
+        configured = null
         super.onDestroy()
     }
 
