@@ -9,20 +9,24 @@ set -u
 apk=$1
 pkg=app.bacchus.browser
 mkdir -p smoke
-adb install -r "$apk" || { echo "::error::install failed"; exit 1; }
-adb logcat -c
-adb shell am start -W -n "$pkg/.MainActivity"
+timeout 300 adb install -r "$apk" || { echo "::error::install failed"; exit 1; }
+timeout 20 adb logcat -c
+timeout 60 adb shell am start -W -n "$pkg/.MainActivity"
 ok=1
 for i in $(seq 1 9); do
   sleep 5
-  if ! adb shell pidof "$pkg" >/dev/null; then ok=0; echo "process gone after $((i*5)) s"; break; fi
+  if ! timeout 20 adb shell pidof "$pkg" >/dev/null; then ok=0; echo "process gone after $((i*5)) s"; break; fi
 done
-adb exec-out screencap -p > smoke/screen.png || true
-adb logcat -d -v threadtime > smoke/logcat.txt
-adb shell dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity" || true
+timeout 30 adb exec-out screencap -p > smoke/screen.png || echo "screenshot timed out"
+timeout 60 adb logcat -d -v threadtime > smoke/logcat.txt || true
+timeout 20 adb shell dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity" || true
 echo "---- crash and app log ----"
 grep -E "AndroidRuntime|FATAL|F DEBUG|F libc|Abort message|backtrace|#[0-9]{2} pc|flutter|Gecko|bacchus|Exception|Caused by|ANR" smoke/logcat.txt \
   | grep -v -E "chatty|GnssLocation" | tail -n 400
+# A Java crash in the app process counts even if Android restarted it.
+if grep -q "FATAL EXCEPTION.*" smoke/logcat.txt && grep -A2 "FATAL EXCEPTION" smoke/logcat.txt | grep -q "Process: $pkg"; then
+  ok=0
+fi
 if [ "$ok" = 1 ]; then
   echo "App still running after 45 s"
 else
