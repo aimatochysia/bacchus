@@ -66,11 +66,21 @@ if [ "$ok" = 1 ]; then
     # start it again and check that the 3 tabs (and their history) are back.
     for i in $(seq 1 30); do
       if timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_TABS_SAVED"; then break; fi
+      if ! timeout 20 adb shell pidof "$pkg" >/dev/null; then ok=0; echo "process gone while saving tabs"; break; fi
       sleep 5
     done
     echo "---- session restore ----"
     timeout 60 adb logcat -d -s flutter:I | sed -n 's/.*BACCHUS_TABS \(.*\)$/\1/p' || true
     timeout 60 adb logcat -d -v threadtime > smoke/logcat-before-restart.txt || true
+    crashlog() {
+      grep -E "AndroidRuntime|FATAL|F DEBUG|F libc|Abort message|#[0-9]{2} pc|Caused by|lowmemorykiller|am_kill|has died|Killing [0-9]+:$pkg|ANR in" "$1" \
+        | grep -v -E "chatty|GnssLocation" | tail -n 120
+    }
+    if ! grep -q "BACCHUS_TABS_SAVED" smoke/logcat-before-restart.txt; then
+      echo "---- no BACCHUS_TABS_SAVED: crash, kill and app log before the restart ----"
+      crashlog smoke/logcat-before-restart.txt
+      grep -E "flutter" smoke/logcat-before-restart.txt | tail -n 40
+    fi
     timeout 20 adb shell am force-stop "$pkg"
     timeout 20 adb logcat -c
     timeout 60 adb shell am start -W -n "$pkg/.MainActivity" --ez bacchus_tabs_check true
@@ -81,6 +91,12 @@ if [ "$ok" = 1 ]; then
     done
     timeout 60 adb logcat -d -s flutter:I | sed -n 's/.*BACCHUS_TABS \(.*\)$/\1/p' > smoke/tabs.txt || true
     cat smoke/tabs.txt
+    timeout 60 adb logcat -d -v threadtime > smoke/logcat-after-restart.txt || true
+    if ! grep -q "BACCHUS_TABS_END" smoke/logcat-after-restart.txt; then
+      echo "---- no BACCHUS_TABS_END: crash, kill and app log after the restart ----"
+      crashlog smoke/logcat-after-restart.txt
+      grep -E "flutter|Gecko" smoke/logcat-after-restart.txt | tail -n 80
+    fi
     timeout 30 adb exec-out screencap -p > smoke/restored.png || true
     if ! grep -qx "restored 3" smoke/tabs.txt; then
       ok=0; echo "::error::session restore: expected 3 tabs back after the restart"

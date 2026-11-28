@@ -224,7 +224,15 @@ class _BrowserScreenState extends State<BrowserScreen> {
       if (_settings.burnOnExit) {
         await _burnNow(bookmarks: false, vault: false);
       } else {
+        if (kDevBuild) {
+          // ignore: avoid_print
+          print('BACCHUS_TABS restoring');
+        }
         _restoredTabs = await _session.restore();
+        if (kDevBuild) {
+          // ignore: avoid_print
+          print('BACCHUS_TABS restore returned $_restoredTabs');
+        }
       }
     } on Object {
       // No engine (tests on the host).
@@ -306,15 +314,18 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
     try {
       final old = [for (final t in _browser.tabs) t.id];
+      log('start, ${old.length} tab(s) open');
       final ids = <int>[];
       for (var i = 1; i <= 3; i++) {
         ids.add(
           await _browser.newTab(url: 'https://example.com/?bacchus_tab=$i'),
         );
       }
+      log('opened ${ids.join(',')}');
       for (final id in old) {
         await _browser.closeTab(id);
       }
+      log('closed the old tabs');
       bool loaded(int id, String part) {
         final t = _browser.tab(id);
         return t != null && t.url.contains(part) && !t.loading;
@@ -323,6 +334,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       if (!await until(() => loaded(ids[0], 'bacchus_tab=1'), 45)) {
         log('first page did not load');
       }
+      log('first page ${_browser.tab(ids[0])?.url}');
       await _browser.load('https://example.com/?bacchus_tab=1b', tab: ids[0]);
       if (!await until(() => loaded(ids[0], 'bacchus_tab=1b'), 45)) {
         log('second page did not load');
@@ -335,6 +347,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       )) {
         log('no session state for the first tab');
       }
+      log('state ${_browser.tab(ids[0])?.sessionState.length ?? 0} chars');
       await _browser.selectTab(ids[0]);
       _session.flush();
       final saved = _store?.tabs().open ?? const [];
