@@ -18,6 +18,9 @@ import org.mozilla.geckoview.GeckoSession.PromptDelegate.PopupPrompt
 import org.mozilla.geckoview.GeckoSession.PromptDelegate.PromptResponse
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.GeckoWebExecutor
+import org.mozilla.geckoview.WebRequest
+import org.mozilla.geckoview.WebResponse
 
 /**
  * Tabs and the `bacchus/browser` method channel.
@@ -33,8 +36,17 @@ import org.mozilla.geckoview.GeckoView
  *
  * Every popup and new-window request is denied here and reported to Flutter,
  * which shows the Trust / Allow once / Deny / Block chip (PLAN.md 3.2).
+ *
+ * Every top-level http(s) load is first checked by Flutter (`checkLoad`)
+ * against the local phishing/malware lists; a denied load gets a warning page.
+ * Downloads go through [Downloads]. `fetch` downloads list updates through
+ * Gecko's own network stack (encrypted DNS, no cookies).
  */
-class BrowserChannel(messenger: BinaryMessenger, private val runtime: GeckoRuntime) :
+class BrowserChannel(
+    messenger: BinaryMessenger,
+    private val runtime: GeckoRuntime,
+    runtimeContext: android.content.Context,
+) :
     MethodChannel.MethodCallHandler {
 
     private class Tab(val id: Int, val private: Boolean, val session: GeckoSession) {
@@ -46,6 +58,8 @@ class BrowserChannel(messenger: BinaryMessenger, private val runtime: GeckoRunti
     private var nextId = 1
     private var selected: Int? = null
     private var view: GeckoView? = null
+    private val downloads = Downloads(runtimeContext) { m, a -> channel.invokeMethod(m, a) }
+    private val executor by lazy { GeckoWebExecutor(runtime) }
 
     init {
         channel.setMethodCallHandler(this)
@@ -85,6 +99,31 @@ class BrowserChannel(messenger: BinaryMessenger, private val runtime: GeckoRunti
             override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) =
                 emit(tab, "onCanGoForward", canGoForward)
 
+            // Top-level loads: Flutter checks them against the local lists.
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest,
+            ): GeckoResult<AllowOrDeny>? {
+                val uri = request.uri
+                if (!(uri.startsWith("http://") || uri.startsWith("https://"))) return null
+                val answer = GeckoResult<AllowOrDeny>()
+                channel.invokeMethod(
+                    "checkLoad",
+                    mapOf("tab" to tab.id, "value" to uri),
+                    object : MethodChannel.Result {
+                        override fun success(result: Any?) =
+                            answer.complete(if (result == false) AllowOrDeny.DENY else AllowOrDeny.ALLOW)
+
+                        // Never block browsing because the check itself failed.
+                        override fun error(code: String, msg: String?, details: Any?) =
+                            answer.complete(AllowOrDeny.ALLOW)
+
+                        override fun notImplemented() = answer.complete(AllowOrDeny.ALLOW)
+                    },
+                )
+                return answer
+            }
+
             // window.open / target=_blank, including ones from a click.
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
                 reportPopup(tab, uri)
@@ -94,6 +133,9 @@ class BrowserChannel(messenger: BinaryMessenger, private val runtime: GeckoRunti
         s.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onTitleChange(session: GeckoSession, title: String?) =
                 emit(tab, "onTitle", title ?: "")
+
+            override fun onExternalResponse(session: GeckoSession, response: WebResponse) =
+                downloads.start(tab.id, tab.private, response)
         }
         s.promptDelegate = object : GeckoSession.PromptDelegate {
             // Popups opened without a user gesture.
@@ -142,6 +184,7 @@ class BrowserChannel(messenger: BinaryMessenger, private val runtime: GeckoRunti
     }
 
     fun close() {
+        downloads.discardAll()
         channel.setMethodCallHandler(null)
         view?.releaseSession()
         tabs.values.forEach { it.session.close() }
@@ -195,6 +238,9 @@ class BrowserChannel(messenger: BinaryMessenger, private val runtime: GeckoRunti
             "forward" -> { target(call)?.session?.goForward(); result.success(null) }
             "reload" -> { target(call)?.session?.reload(); result.success(null) }
             "stop" -> { target(call)?.session?.stop(); result.success(null) }
+            "downloadCancel" -> { call.argument<Int>("id")?.let(downloads::cancel); result.success(null) }
+            "downloadDiscard" -> { call.argument<Int>("id")?.let(downloads::discard); result.success(null) }
+            "fetch" -> fetch(call, result)
             "deviceInfo" -> result.success(
                 mapOf(
                     "android" to Build.VERSION.RELEASE,
@@ -207,6 +253,38 @@ class BrowserChannel(messenger: BinaryMessenger, private val runtime: GeckoRunti
             )
             else -> result.notImplemented()
         }
+    }
+
+    /** GET through Gecko (no cookies). Returns {status, body} as text. */
+    private fun fetch(call: MethodCall, result: MethodChannel.Result) {
+        val url = call.argument<String>("url")
+        if (url.isNullOrBlank() || !url.startsWith("https://")) return result.error("bad_args", "https url required", null)
+        val max = call.argument<Int>("maxBytes") ?: (32 * 1024 * 1024)
+        val builder = WebRequest.Builder(url).method("GET")
+        call.argument<Map<String, String>>("headers")?.forEach { (k, v) -> builder.header(k, v) }
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        executor.fetch(builder.build(), GeckoWebExecutor.FETCH_FLAGS_ANONYMOUS).accept({ resp ->
+            val response = resp ?: return@accept result.error("fetch", "no response", null)
+            Thread {
+                try {
+                    val bytes = response.body?.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            if (out.size() > max) throw IllegalStateException("response larger than $max bytes")
+                        }
+                        out.toByteArray()
+                    } ?: ByteArray(0)
+                    val body = bytes.toString(Charsets.UTF_8)
+                    main.post { result.success(mapOf("status" to response.statusCode, "body" to body)) }
+                } catch (e: Exception) {
+                    main.post { result.error("fetch", e.message, null) }
+                }
+            }.start()
+        }, { e -> result.error("fetch", e?.message ?: "failed", null) })
     }
 
     companion object {

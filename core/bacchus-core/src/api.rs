@@ -6,12 +6,17 @@
 
 use std::sync::{Mutex, MutexGuard};
 
+use std::path::PathBuf;
+
+use bacchus_lists::Lists;
 use bacchus_store::{PopupRule, SiteSettings, Store};
 use serde_json::{json, Value};
 
 #[derive(Default)]
 struct State {
     store: Option<Store>,
+    lists: Lists,
+    lists_dir: Option<PathBuf>,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -185,6 +190,37 @@ fn dispatch(method: &str, a: &Value) -> R {
         "store.clear_sites" => with_store(|st| st.clear_sites().map(|_| Value::Null).map_err(err)),
         "store.wipe" => with_store(|st| st.wipe().map(|_| Value::Null).map_err(err)),
 
+        "lists.load" => {
+            let dir = PathBuf::from(s(a, "dir")?);
+            let mut g = state();
+            let st = g.as_mut().expect("state initialized");
+            st.lists = Lists::load(&dir);
+            st.lists_dir = Some(dir);
+            Ok(json!(st.lists.counts()))
+        }
+        "lists.update" => {
+            let mut g = state();
+            let st = g.as_mut().expect("state initialized");
+            let dir = st.lists_dir.clone().ok_or("lists are not loaded")?;
+            st.lists
+                .update(&dir, s(a, "name")?, s(a, "text")?)
+                .map(|c| json!(c))
+                .map_err(err)
+        }
+        "lists.counts" => Ok(json!(state().as_ref().expect("state").lists.counts())),
+        "lists.check_url" => {
+            let url = s(a, "url")?;
+            Ok(json!(state().as_ref().expect("state").lists.check_url(url)))
+        }
+        "lists.check_hash" => {
+            let h = s(a, "sha256")?;
+            Ok(json!(state().as_ref().expect("state").lists.check_hash(h)))
+        }
+        "files.assess" => Ok(json!(bacchus_lists::assess_file(
+            s(a, "name")?,
+            opt_s(a, "mime").unwrap_or("")
+        ))),
+
         _ => Err(format!("unknown method '{method}'")),
     }
 }
@@ -226,6 +262,25 @@ mod tests {
             "allow"
         );
         ok("store.close", Value::Null);
+
+        let ld = tempfile::tempdir().unwrap();
+        ok("lists.load", json!({"dir": ld.path()}));
+        ok(
+            "lists.update",
+            json!({"name": "phishing", "text": "evil.example\n"}),
+        );
+        assert_eq!(
+            ok("lists.check_url", json!({"url": "https://x.evil.example/"}))["threat"],
+            "phishing"
+        );
+        assert_eq!(
+            ok("lists.check_url", json!({"url": "https://good.example/"})),
+            Value::Null
+        );
+        assert_eq!(
+            ok("files.assess", json!({"name": "a.apk", "mime": ""})),
+            json!(["executable"])
+        );
 
         let e: Value = serde_json::from_str(&call("store.history", "{}")).unwrap();
         assert_eq!(e["err"], "store is not open");

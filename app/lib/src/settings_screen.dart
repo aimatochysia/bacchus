@@ -6,12 +6,21 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_settings.dart';
 import 'popup_policy.dart';
+import 'safety.dart';
 import 'search.dart';
 
 class SettingsScreen extends StatelessWidget {
-  const SettingsScreen({super.key, required this.settings, required this.popups});
+  const SettingsScreen({
+    super.key,
+    required this.settings,
+    required this.popups,
+    required this.safety,
+    required this.onUpdateLists,
+  });
   final AppSettings settings;
   final PopupPolicy popups;
+  final Safety safety;
+  final Future<void> Function() onUpdateLists;
 
   static String _days(int d) => switch (d) {
     0 => 'Forever',
@@ -23,7 +32,7 @@ class SettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: settings,
+      listenable: Listenable.merge([settings, safety]),
       builder: (context, _) {
         final s = settings;
         final header = Theme.of(context).textTheme.titleSmall!
@@ -123,6 +132,51 @@ class SettingsScreen extends StatelessWidget {
                   if (d != null) s.historyDays = d;
                 },
               ),
+              section('Safety'),
+              SwitchListTile(
+                secondary: const Icon(Icons.gpp_good_outlined),
+                title: const Text('Update phishing and malware lists daily'),
+                subtitle: const Text(
+                  'Whole lists are downloaded from abuse.ch and Phishing Army; '
+                  'pages and files are checked on this device only.',
+                ),
+                value: s.updateLists,
+                onChanged: (v) => s.updateLists = v,
+              ),
+              ListTile(
+                leading: const Icon(Icons.update),
+                title: Text(safety.updating ? 'Updating lists…' : 'Update lists now'),
+                subtitle: Text(_listsSummary()),
+                enabled: safety.available && !safety.updating,
+                onTap: onUpdateLists,
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.travel_explore),
+                title: const Text('Check downloads on VirusTotal'),
+                subtitle: Text(
+                  s.virusTotalKey.isEmpty
+                      ? 'Sends only the file\'s SHA-256, never the file. Needs your own free API key.'
+                      : 'Sends only the file\'s SHA-256, never the file. API key saved.',
+                ),
+                value: s.virusTotalSwitch,
+                onChanged: (v) async {
+                  if (v && s.virusTotalKey.isEmpty) {
+                    final key = await _askKey(context);
+                    if (key == null || key.isEmpty) return;
+                    s.virusTotalKey = key;
+                  }
+                  s.virusTotalSwitch = v;
+                },
+              ),
+              if (s.virusTotalKey.isNotEmpty)
+                ListTile(
+                  leading: const Icon(Icons.key_off_outlined),
+                  title: const Text('Forget VirusTotal API key'),
+                  onTap: () {
+                    s.virusTotalKey = '';
+                    s.virusTotalSwitch = false;
+                  },
+                ),
               section('Popups'),
               ListTile(
                 leading: const Icon(Icons.web_asset_off_outlined),
@@ -152,6 +206,57 @@ class SettingsScreen extends StatelessWidget {
         );
       },
     );
+  }
+}
+
+extension on SettingsScreen {
+  String _listsSummary() {
+    if (!safety.available) return 'Not available';
+    final c = safety.counts;
+    final t = settings.listsUpdated;
+    final when = t == null
+        ? 'never updated'
+        : 'updated ${t.year}-${t.month.toString().padLeft(2, '0')}-${t.day.toString().padLeft(2, '0')}';
+    final errs = safety.lastError.isEmpty ? '' : '\nLast error: ${safety.lastError.values.first}';
+    return '${c['phishing_hosts'] ?? 0} phishing domains, ${c['malware_urls'] ?? 0} malware URLs, '
+        '${c['malware_hashes'] ?? 0} malware hashes; $when$errs';
+  }
+
+  Future<String?> _askKey(BuildContext context) async {
+    final ctl = TextEditingController();
+    final key = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('VirusTotal API key'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Create a free account at virustotal.com and copy your API key from your '
+              'profile. It is stored encrypted on this device.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctl,
+              obscureText: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              enableIMEPersonalizedLearning: false,
+              decoration: const InputDecoration(labelText: 'API key'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, ctl.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    ctl.dispose();
+    return key;
   }
 }
 

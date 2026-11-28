@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["vault", "keyboard", "store", "bacchus-core"]
+members = ["vault", "keyboard", "store", "lists", "bacchus-core"]
 
 [workspace.package]
 version = "0.0.0"

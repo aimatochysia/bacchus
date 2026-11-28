@@ -30,6 +30,7 @@ name = "bacchus-core"
 version = "0.0.0"
 dependencies = [
  "bacchus-keyboard",
+ "bacchus-lists",
  "bacchus-store",
  "bacchus-vault",
  "serde",
@@ -43,6 +44,14 @@ name = "bacchus-keyboard"
 version = "0.0.0"
 dependencies = [
  "zeroize",
+]
+
+[[package]]
+name = "bacchus-lists"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "tempfile",
 ]
 
 [[package]]

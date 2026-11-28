@@ -61,6 +61,9 @@ class BrowserController extends ChangeNotifier {
   /// Called for every popup the engine blocked.
   void Function(PopupRequest request)? onPopup;
 
+  /// Called when a tab starts loading a page.
+  void Function(TabState tab)? onPageStarted;
+
   /// Called when a tab finished loading a page (for history).
   void Function(TabState tab)? onPageLoaded;
 
@@ -69,6 +72,12 @@ class BrowserController extends ChangeNotifier {
 
   /// Every engine event, for the self-test debug log.
   void Function(String event, Object? arg)? onEvent;
+
+  /// Asked before every top-level http(s) load; return false to block it.
+  Future<bool> Function(int tab, String url)? onCheckLoad;
+
+  /// Download events (onDownloadStart/Progress/Done/Failed) with their data.
+  void Function(String event, Map<String, dynamic> data)? onDownload;
 
   Future<int> newTab({bool private = false, String? url, bool select = true}) async {
     final id = await _channel.invokeMethod<int>('newTab', {
@@ -116,24 +125,55 @@ class BrowserController extends ChangeNotifier {
   Future<void> reload() => _channel.invokeMethod('reload', {'tab': _activeId});
   Future<void> stop() => _channel.invokeMethod('stop', {'tab': _activeId});
 
+  Future<void> downloadCancel(int id) => _channel.invokeMethod('downloadCancel', {'id': id});
+  Future<void> downloadDiscard(int id) => _channel.invokeMethod('downloadDiscard', {'id': id});
+
+  /// GET [url] through Gecko's network stack (encrypted DNS, no cookies).
+  Future<({int status, String body})> fetch(
+    String url, {
+    Map<String, String>? headers,
+    int? maxBytes,
+  }) async {
+    final m = await _channel.invokeMethod<Map>('fetch', {
+      'url': url,
+      'headers': headers,
+      'maxBytes': maxBytes,
+    });
+    return (status: m!['status'] as int, body: m['body'] as String);
+  }
+
   Future<Map<String, Object?>> deviceInfo() async {
     final m = await _channel.invokeMethod<Map>('deviceInfo');
     return Map<String, Object?>.from(m ?? const {});
   }
 
-  Future<void> _onEvent(MethodCall call) async {
+  Future<Object?> _onEvent(MethodCall call) async {
     final args = Map<String, dynamic>.from(call.arguments as Map);
+    if (call.method.startsWith('onDownload')) {
+      onEvent?.call(call.method, args);
+      onDownload?.call(call.method, args);
+      return null;
+    }
+    if (call.method == 'checkLoad') {
+      final check = onCheckLoad;
+      if (check == null) return true;
+      try {
+        return await check(args['tab'] as int, args['value'] as String);
+      } on Object {
+        return true;
+      }
+    }
     final id = args['tab'] as int;
     final value = args['value'];
     if (call.method != 'onSelfTestReport') onEvent?.call(call.method, value);
     final t = _tabs[id];
-    if (t == null) return;
+    if (t == null) return null;
     switch (call.method) {
       case 'onSelfTestReport':
         onSelfTestReport?.call(value as String);
-        return;
+        return null;
       case 'onAlert':
-        return;
+        return null;
       case 'onPageStart':
         t.url = value as String;
         t.loading = true;
@@ -143,6 +183,7 @@ class BrowserController extends ChangeNotifier {
           t.query = null;
         }
         if (!t.url.startsWith('data:')) t.pendingQuery = null;
+        onPageStarted?.call(t);
       case 'onPageStop':
         t.loading = false;
         onPageLoaded?.call(t);
@@ -157,9 +198,10 @@ class BrowserController extends ChangeNotifier {
       case 'onPopupBlocked':
         final m = Map<String, dynamic>.from(value as Map);
         onPopup?.call(PopupRequest(id, m['opener'] as String, m['target'] as String));
-        return;
+        return null;
     }
     notifyListeners();
+    return null;
   }
 
   @override

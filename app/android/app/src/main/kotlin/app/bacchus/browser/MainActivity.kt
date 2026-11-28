@@ -12,13 +12,14 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var browser: BrowserChannel? = null
-    private var pendingSave: Pair<String, MethodChannel.Result>? = null
+    /** What to write once the user picked a place: a String or a File. */
+    private var pendingSave: Pair<Any, MethodChannel.Result>? = null
     private var pendingOpen: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val runtime = BacchusRuntime.get(applicationContext)
-        val channel = BrowserChannel(flutterEngine.dartExecutor.binaryMessenger, runtime)
+        val channel = BrowserChannel(flutterEngine.dartExecutor.binaryMessenger, runtime, applicationContext)
         browser = channel
         flutterEngine.platformViewsController.registry.registerViewFactory(
             GeckoViewFactory.VIEW_TYPE,
@@ -59,6 +60,23 @@ class MainActivity : FlutterActivity() {
                         @Suppress("DEPRECATION")
                         startActivityForResult(intent, REQUEST_SAVE)
                     }
+                    "saveFile" -> {
+                        // Only files in our own download cache can be saved this way.
+                        val path = call.argument<String>("path") ?: ""
+                        val file = java.io.File(path).canonicalFile
+                        val cache = java.io.File(cacheDir, "downloads").canonicalFile
+                        if (file.parentFile != cache || !file.isFile) {
+                            return@setMethodCallHandler result.error("bad_path", "not a download", null)
+                        }
+                        pendingSave?.second?.error("superseded", "another save started", null)
+                        pendingSave = file to result
+                        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType(call.argument<String>("mime")?.ifBlank { null } ?: "application/octet-stream")
+                            .putExtra(Intent.EXTRA_TITLE, call.argument<String>("name") ?: "download")
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, REQUEST_SAVE)
+                    }
                     "openText" -> {
                         pendingOpen?.error("superseded", "another open started", null)
                         pendingOpen = result
@@ -80,11 +98,16 @@ class MainActivity : FlutterActivity() {
         val uri = data?.data?.takeIf { resultCode == Activity.RESULT_OK }
         when (requestCode) {
             REQUEST_SAVE -> {
-                val (text, result) = pendingSave ?: return
+                val (source, result) = pendingSave ?: return
                 pendingSave = null
                 if (uri == null) return result.success(false)
                 try {
-                    contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) }
+                    contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                        when (source) {
+                            is String -> out.write(source.toByteArray())
+                            is java.io.File -> source.inputStream().use { it.copyTo(out, 64 * 1024) }
+                        }
+                    }
                     result.success(true)
                 } catch (e: Exception) {
                     result.error("write_failed", e.message, null)

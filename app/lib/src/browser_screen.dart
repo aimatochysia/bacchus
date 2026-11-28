@@ -13,9 +13,12 @@ import 'package:material_ui/material_ui.dart';
 import 'app_settings.dart';
 import 'browser_controller.dart';
 import 'core/store.dart';
+import 'downloads.dart';
+import 'downloads_sheet.dart';
 import 'library_screen.dart';
 import 'popup_chip.dart';
 import 'popup_policy.dart';
+import 'safety.dart';
 import 'self_test.dart';
 import 'self_test_sheet.dart';
 import 'settings_screen.dart';
@@ -28,16 +31,30 @@ final privateTheme = ThemeData(
   brightness: Brightness.dark,
 );
 
-enum _Menu { forward, reload, newTab, newPrivate, bookmark, bookmarks, history, settings, selfTest }
+enum _Menu {
+  forward,
+  reload,
+  newTab,
+  newPrivate,
+  bookmark,
+  bookmarks,
+  history,
+  downloads,
+  settings,
+  selfTest,
+}
 
 class BrowserScreen extends StatefulWidget {
-  const BrowserScreen({super.key, this.controller, this.store});
+  const BrowserScreen({super.key, this.controller, this.store, this.safety});
 
   /// Injected in tests; created on demand otherwise.
   final BrowserController? controller;
 
   /// The encrypted store; null when it couldn't be opened (nothing is saved).
   final Store? store;
+
+  /// Local phishing/malware lists.
+  final Safety? safety;
 
   @override
   State<BrowserScreen> createState() => _BrowserScreenState();
@@ -47,6 +64,12 @@ class _BrowserScreenState extends State<BrowserScreen> {
   late final BrowserController _browser = widget.controller ?? BrowserController();
   late final AppSettings _settings = AppSettings(widget.store);
   late final PopupPolicy _policy = PopupPolicy(widget.store);
+  late final Safety _safety = widget.safety ?? Safety(null);
+  late final DownloadsController _downloads = DownloadsController(_browser, _safety, _settings)
+    ..onReady = _onDownloadReady;
+
+  /// Pages blocked by the safety lists, per tab, until the user moves on.
+  final Map<int, ({String url, Verdict verdict})> _blocked = {};
   final _address = TextEditingController();
   final _addressFocus = FocusNode();
 
@@ -66,6 +89,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
     _browser.addListener(_onBrowserChanged);
     _browser.onPopup = _onPopup;
     _browser.onPageLoaded = _recordVisit;
+    _browser.onCheckLoad = _checkLoad;
+    _browser.onPageStarted = (t) {
+      if (_blocked.remove(t.id) != null) setState(() {});
+    };
     final days = _settings.historyDays;
     if (days > 0) {
       try {
@@ -74,7 +101,34 @@ class _BrowserScreenState extends State<BrowserScreen> {
         // Pruning again next launch is fine.
       }
     }
-    _ensureTab();
+    _ensureTab().then((_) => _updateListsIfDue());
+  }
+
+  Future<void> _updateListsIfDue({bool force = false}) async {
+    if (!_safety.available || (!force && !_settings.listsDue)) return;
+    final n = await _safety.update((url) => _browser.fetch(url));
+    if (n > 0) _settings.listsUpdated = DateTime.now();
+  }
+
+  Future<bool> _checkLoad(int tab, String url) async {
+    final v = _safety.checkUrl(url);
+    if (v == null) return true;
+    setState(() => _blocked[tab] = (url: url, verdict: v));
+    return false;
+  }
+
+  void _onDownloadReady(Download d) {
+    if (!mounted) return;
+    _showDownloads();
+  }
+
+  void _showDownloads() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => DownloadsSheet(downloads: _downloads, virusTotalOn: _settings.virusTotal),
+    );
   }
 
   /// There is always at least one tab; closing the last opens a fresh one.
@@ -95,6 +149,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
       _address.text = displayUrl(_browser.url, query: _browser.active?.query);
     }
     if (_browser.tabs.isEmpty) _ensureTab();
+    _blocked.removeWhere((id, _) => _browser.tab(id) == null);
+    if (!_browser.tabs.any((t) => t.private)) _downloads.discardPrivate();
     setState(() {});
   }
 
@@ -188,6 +244,30 @@ class _BrowserScreenState extends State<BrowserScreen> {
         '${_settings.searchEngine.label}, POST ${_settings.startpagePost}, '
             'history ${_settings.saveHistory} (${_settings.historyDays}d), queries ${_settings.saveQueries}',
         info: true,
+      ),
+    );
+    final c = _safety.counts;
+    out.add(
+      SelfTestResult(
+        'Safety lists',
+        'lists_loaded',
+        'Phishing and malware lists loaded',
+        _safety.available && _safety.total > 0 ? TestStatus.pass : TestStatus.fail,
+        !_safety.available
+            ? 'lists not available'
+            : '${c['phishing_hosts'] ?? 0} phishing domains, ${c['malware_urls'] ?? 0} malware URLs, '
+                  '${c['malware_hosts'] ?? 0} malware hosts, ${c['malware_hashes'] ?? 0} hashes; '
+                  'updated ${_settings.listsUpdated?.toIso8601String() ?? 'never'}'
+                  '${_safety.lastError.isEmpty ? '' : '; errors ${_safety.lastError}'}',
+      ),
+    );
+    out.add(
+      SelfTestResult(
+        'Safety lists',
+        'vt',
+        'VirusTotal hash lookup',
+        TestStatus.info,
+        _settings.virusTotal ? 'on (hash only)' : 'off',
       ),
     );
     out.add(
@@ -296,8 +376,17 @@ class _BrowserScreenState extends State<BrowserScreen> {
         _push(BookmarksScreen(store: _store, onOpen: _open));
       case _Menu.history:
         _push(HistoryScreen(store: _store, onOpen: _open));
+      case _Menu.downloads:
+        _showDownloads();
       case _Menu.settings:
-        _push(SettingsScreen(settings: _settings, popups: _policy));
+        _push(
+          SettingsScreen(
+            settings: _settings,
+            popups: _policy,
+            safety: _safety,
+            onUpdateLists: () => _updateListsIfDue(force: true),
+          ),
+        );
       case _Menu.selfTest:
         _runSelfTest();
     }
@@ -318,6 +407,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     _selfTest.dispose();
     _browser.removeListener(_onBrowserChanged);
     if (widget.controller == null) _browser.dispose();
+    _downloads.dispose();
     _settings.dispose();
     _address.dispose();
     _addressFocus.dispose();
@@ -328,6 +418,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   Widget build(BuildContext context) {
     final pending = _pending;
     final private = _browser.active?.private ?? false;
+    final blocked = _blocked[_browser.active?.id];
     final toolbar = _Toolbar(
       browser: _browser,
       address: _address,
@@ -363,6 +454,20 @@ class _BrowserScreenState extends State<BrowserScreen> {
               child: Stack(
                 children: [
                   const Positioned.fill(child: _GeckoView()),
+                  if (blocked != null)
+                    Positioned.fill(
+                      child: _SafetyWarning(
+                        url: blocked.url,
+                        verdict: blocked.verdict,
+                        onBack: () => setState(() => _blocked.remove(_browser.active?.id)),
+                        onContinue: () {
+                          final host = Uri.tryParse(blocked.url)?.host ?? '';
+                          _safety.allowHost(host);
+                          setState(() => _blocked.remove(_browser.active?.id));
+                          _browser.load(blocked.url);
+                        },
+                      ),
+                    ),
                   if (pending != null)
                     Positioned(
                       top: 8,
@@ -504,6 +609,7 @@ class _Toolbar extends StatelessWidget {
               ),
               item(_Menu.bookmarks, Icons.bookmarks_outlined, 'Bookmarks'),
               item(_Menu.history, Icons.history, 'History'),
+              item(_Menu.downloads, Icons.download_outlined, 'Downloads'),
               item(_Menu.settings, Icons.settings_outlined, 'Settings'),
               if (kDevBuild) ...[
                 const PopupMenuDivider(),
@@ -517,6 +623,75 @@ class _Toolbar extends StatelessWidget {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Full-page warning for a page on a phishing or malware list.
+class _SafetyWarning extends StatelessWidget {
+  const _SafetyWarning({
+    required this.url,
+    required this.verdict,
+    required this.onBack,
+    required this.onContinue,
+  });
+  final String url;
+  final Verdict verdict;
+  final VoidCallback onBack;
+  final VoidCallback onContinue;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final phishing = verdict.threat == 'phishing';
+    return Material(
+      color: scheme.errorContainer,
+      child: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.gpp_bad_outlined, size: 56, color: scheme.onErrorContainer),
+              const SizedBox(height: 16),
+              Text(
+                phishing ? 'Deceptive site ahead' : 'This site spreads malware',
+                style: Theme.of(context).textTheme.headlineSmall
+                    ?.copyWith(color: scheme.onErrorContainer),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                phishing
+                    ? 'Bacchus stopped this page because ${verdict.matched} is on a phishing list. '
+                          'Sites like this imitate real ones to steal passwords or payment details.'
+                    : 'Bacchus stopped this page because it is on a malware list. It may try to '
+                          'install harmful apps or files.',
+                style: TextStyle(color: scheme.onErrorContainer),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'List: ${verdict.listName}. Checked on this device; nothing was sent anywhere.',
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: scheme.onErrorContainer),
+              ),
+              const SizedBox(height: 8),
+              SelectableText(
+                url,
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: scheme.onErrorContainer),
+              ),
+              const SizedBox(height: 24),
+              Row(
+                children: [
+                  FilledButton(onPressed: onBack, child: const Text('Go back to safety')),
+                  const SizedBox(width: 12),
+                  TextButton(onPressed: onContinue, child: const Text('Continue anyway')),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -67,6 +67,31 @@ class AppSettings extends ChangeNotifier {
 
   static const historyChoices = [1, 7, 30, 90, 365, 0];
 
+  /// Download the phishing/malware lists once a day.
+  bool get updateLists => _bool('update_lists', true);
+  set updateLists(bool v) => _set('update_lists', '$v');
+
+  DateTime? get listsUpdated {
+    final v = int.tryParse(_get('lists_updated') ?? '');
+    return v == null ? null : DateTime.fromMillisecondsSinceEpoch(v * 1000);
+  }
+
+  set listsUpdated(DateTime? t) =>
+      _set('lists_updated', t == null ? null : '${t.millisecondsSinceEpoch ~/ 1000}');
+
+  bool get listsDue {
+    final t = listsUpdated;
+    return updateLists && (t == null || DateTime.now().difference(t) > const Duration(hours: 24));
+  }
+
+  /// Optional VirusTotal lookup of a download's hash (never the file). Off by
+  /// default; needs the user's own API key.
+  bool get virusTotal => _bool('virustotal', false) && virusTotalKey.isNotEmpty;
+  bool get virusTotalSwitch => _bool('virustotal', false);
+  set virusTotalSwitch(bool v) => _set('virustotal', '$v');
+  String get virusTotalKey => _get('virustotal_key') ?? '';
+  set virusTotalKey(String v) => _set('virustotal_key', v.trim().isEmpty ? null : v.trim());
+
   String get homeUrl => searchEngine.home;
 
   /// URL to load for a search typed in the address bar.
