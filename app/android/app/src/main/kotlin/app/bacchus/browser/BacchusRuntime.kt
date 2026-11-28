@@ -51,8 +51,31 @@ object BacchusRuntime {
         "network.captive-portal-service.enabled" to "false",
         "network.connectivity-service.enabled" to "false",
         "dom.push.enabled" to "false",
+        // Bounce-tracking protection (redirect trackers), as in Firefox strict.
+        "privacy.bounceTrackingProtection.mode" to "1",
+        // Partition network state (connections, Alt-Svc, HSTS) per site.
+        "privacy.partition.network_state" to "true",
+        "privacy.partition.serviceWorkers" to "true",
+        // No speculative connections or prefetching to sites you didn't open.
+        "network.prefetch-next" to "false",
+        "network.dns.disablePrefetch" to "true",
+        "network.predictor.enabled" to "false",
+        "network.http.speculative-parallel-limit" to "0",
+        // Memory-only cache (LibreWolf/Mullvad default): nothing cached on disk.
+        "browser.cache.disk.enable" to "false",
+        // TLS 0-RTT can be used to link sessions (disabled in Tor/Mullvad).
+        "security.tls.enable_0rtt_data" to "false",
+        // Show punycode for look-alike domains (phishing).
+        "network.IDN_show_punycode" to "true",
         "browser.send_pings" to "false",
         "beacon.enabled" to "false",
+    )
+
+    private val STRIP_PARAMS = arrayOf(
+        "fbclid", "gclid", "gclsrc", "dclid", "gbraid", "wbraid", "msclkid", "yclid",
+        "twclid", "ttclid", "igshid", "li_fat_id", "mc_cid", "mc_eid", "_hsenc", "_hsmi",
+        "mkt_tok", "oly_anon_id", "oly_enc_id", "s_cid", "vero_id", "wickedid",
+        "rb_clickid", "__s", "_openstat", "epik", "srsltid",
     )
 
     private fun writeConfig(context: Context): String {
@@ -75,6 +98,8 @@ object BacchusRuntime {
             // Strip utm_*, fbclid, gclid and friends from URLs.
             .queryParameterStrippingEnabled(true)
             .queryParameterStrippingPrivateBrowsingEnabled(true)
+            // Gecko's built-in list is short; add the common trackers Brave strips.
+            .queryParameterStrippingStripList(*STRIP_PARAMS)
             .build()
 
         return GeckoRuntimeSettings.Builder()
