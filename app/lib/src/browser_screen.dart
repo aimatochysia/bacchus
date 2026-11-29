@@ -1284,12 +1284,43 @@ class _BrowserScreenState extends State<BrowserScreen> {
         'error ${info.error.isEmpty ? '-' : info.error}',
       );
       if (!info.supported) return;
-      await _browser.load('https://de.wikipedia.org/wiki/Dionysos');
+      // Every language report Gecko sends while the page loads, with the
+      // address at the time.
+      final seen = <String>[];
+      final before = _browser.onEvent;
+      _browser.onEvent = (method, value) {
+        before?.call(method, value);
+        if (method == 'onTranslate' && value is Map) {
+          final a = _browser.active;
+          seen.add(
+            '${value['docLang'] ?? (value['expected'] == true
+                    ? 'expected'
+                    : value['offer'] == true
+                    ? 'offer'
+                    : '-')}'
+            '@${a == null ? '?' : Uri.tryParse(a.url)?.host ?? a.url}',
+          );
+        }
+      };
+      try {
+        await _browser.load('https://de.wikipedia.org/wiki/Dionysos');
+        await _translateRun(log);
+      } finally {
+        _browser.onEvent = before;
+        log('translate events ${seen.join(' ')}');
+      }
+    } on Object catch (e) {
+      log('translate error $e');
+    }
+  }
+
+  Future<void> _translateRun(void Function(String) log) async {
+    try {
       final t = _browser.active;
       if (t == null) return;
       // The tab's previous page has a language too: wait for this one.
       bool ready() =>
-          t.url.contains('de.wikipedia.org') && t.translateDocLang.isNotEmpty;
+          t.url.contains('de.wikipedia.org') && t.translateDocLang == 'de';
       for (var i = 0; i < 60 && !ready(); i++) {
         await Future<void>.delayed(const Duration(milliseconds: 500));
       }

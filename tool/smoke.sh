@@ -188,6 +188,9 @@ if [ "$ok" = 1 ]; then
       if ! grep -qE "^translate visible=true" smoke/tabs.txt; then
         echo "::warning::translation: the translated text didn't show in time (download or emulator speed)"
       fi
+      if ! grep -qE "^translate page doc=de .*expected=true" smoke/tabs.txt; then
+        echo "::warning::translation: the German page was not detected as German, so the translate button would not show"
+      fi
       if ! grep -qE "^translate models left 0" smoke/tabs.txt; then
         ok=0; echo "::error::translation: downloaded languages were not deleted"
       fi
