@@ -98,8 +98,8 @@ if [ "$ok" = 1 ]; then
       sleep 2
       timeout 20 adb shell input keycombination 113 51 || echo "keycombination Ctrl+W failed"
     fi
-    # Then desktop site and zoom checks, then the audio mixer (sound only
-    # starts from a tap: tap the page once it says BACCHUS_MEDIA_READY),
+    # Then desktop site and zoom checks, then the audio mixer (the test
+    # tone starts muted; a tap after BACCHUS_MEDIA_READY turns its sound on),
     # before BACCHUS_TABS_END.
     tapped=0
     for i in $(seq 1 80); do
@@ -162,6 +162,9 @@ if [ "$ok" = 1 ]; then
       ok=0; echo "::error::audio mixer: back to 100 % did not reach the page's audio"
     elif ! grep -qE "^media muted true .*volumes=0(\.0)?(,|$)" smoke/tabs.txt; then
       ok=0; echo "::error::audio mixer: mute did not silence the page's audio"
+    fi
+    if ! grep -q "media test playing with sound" smoke/logcat.txt smoke/logcat-after-restart.txt 2>/dev/null; then
+      echo "::warning::audio mixer: the tap did not start the tone's sound (the check ran on the muted tone)"
     fi
     if ! grep -qE "^media paused .*playing=0" smoke/tabs.txt; then
       echo "::warning::audio mixer: pause did not reach the page (needs Gecko's media session, which the silent emulator may not start)"

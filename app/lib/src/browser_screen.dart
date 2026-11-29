@@ -1042,8 +1042,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
   }
 
   /// Smoke test: the audio mixer on a quiet test tone (media.js adds it on
-  /// example.com in dev builds). tool/smoke.sh taps the page after
-  /// BACCHUS_MEDIA_READY, as sound only starts from a tap. The emulator has
+  /// example.com in dev builds). It starts muted, as audible autoplay is
+  /// refused; tool/smoke.sh taps the page after BACCHUS_MEDIA_READY to turn
+  /// its sound on. The emulator has
   /// no audio device, so Gecko's media session may never start: smoke.sh
   /// treats that part as a warning, and checks the volume the page reports.
   Future<void> _mediaCheck(void Function(String) log) async {

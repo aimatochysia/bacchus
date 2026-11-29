@@ -105,8 +105,9 @@
   );
 
   // Dev builds: a quiet test tone for the emulator check, on example.com
-  // only and only when the app turned the test on. It plays on the first
-  // tap, as autoplay with sound is blocked.
+  // only and only when the app turned the test on. It starts muted (silent
+  // autoplay is allowed), so the mixer can be checked without a tap; a tap
+  // turns the sound on, as audible autoplay is refused.
   if (isTop && location.hostname === "example.com" && /[?&]bacchus_media=1\b/.test(location.search)) {
     Promise.resolve(browser.runtime.sendMessage({ type: "get", url: location.href, top: location.href }))
       .then((s) => {
@@ -115,17 +116,22 @@
           const a = document.createElement("audio");
           a.id = "bacchus-media-test";
           a.loop = true;
+          a.muted = true;
           a.src = testTone();
           document.body.appendChild(a);
-          const start = (how) => () => {
-            if (!a.paused) return;
+          a.play().then(
+            () => console.log("[bacchus-dark] media test playing (muted)"),
+            (e) => console.log("[bacchus-dark] media test play failed (muted): " + e),
+          );
+          const sound = (how) => () => {
+            a.muted = false;
             a.play().then(
-              () => console.log("[bacchus-dark] media test playing (" + how + ")"),
+              () => console.log("[bacchus-dark] media test playing with sound (" + how + ")"),
               (e) => console.log("[bacchus-dark] media test play failed (" + how + "): " + e),
             );
           };
-          document.addEventListener("click", start("click"), { once: true });
-          document.addEventListener("touchend", start("touchend"), { once: true });
+          document.addEventListener("click", sound("click"), { once: true });
+          document.addEventListener("touchend", sound("touchend"), { once: true });
           console.log("[bacchus-dark] media test ready");
         };
         if (document.body) add();
