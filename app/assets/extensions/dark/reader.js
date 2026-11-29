@@ -28,7 +28,12 @@
   if (window !== window.top) return;
   if (location.protocol !== "https:" && location.protocol !== "http:") return;
   if (location.hostname === "challenges.cloudflare.com") return;
-  if (typeof Readability === "undefined" || typeof isProbablyReaderable === "undefined") return;
+  const say = (m) => console.log("[bacchus-reader] " + m);
+  if (typeof Readability === "undefined" || typeof isProbablyReaderable === "undefined") {
+    say("Readability missing on " + location.href);
+    return;
+  }
+  say("running on " + location.href + " state " + document.readyState);
 
   let port = null;
   let host = null; // the shadow host while reader view is on
@@ -64,6 +69,7 @@
       port = browser.runtime.connectNative("bacchus-reader");
     } catch (e) {
       port = null;
+      say("connect failed: " + ((e && e.message) || e));
       return false;
     }
     port.onMessage.addListener((m) => {
@@ -75,7 +81,9 @@
       else if (m.type === "state?") post(state());
     });
     port.onDisconnect.addListener(() => {
+      say("port closed");
       port = null;
+      checkedUrl = "";
     });
     return true;
   }
@@ -87,17 +95,22 @@
     try {
       ok = isProbablyReaderable(document, { minContentLength: 140, minScore: 20 });
     } catch (e) {
+      say("readerable check failed: " + ((e && e.message) || e));
       ok = false;
     }
+    say("readerable " + ok + " on " + location.href + " state " + document.readyState);
     if (!ok) return;
     checkedUrl = location.href;
     if (connect()) post({ type: "readerable", url: location.href, readerable: true });
   }
+  // Checked as soon as the page has its text, again at load, and once more
+  // for pages that fill in late; a page found readerable is not checked again.
   const later = () => {
     check();
     setTimeout(check, 2500);
   };
-  if (document.readyState === "complete") later();
+  check();
+  if (document.readyState === "complete") setTimeout(check, 2500);
   else window.addEventListener("load", later, { once: true });
 
   // ---- making the article safe to show ----

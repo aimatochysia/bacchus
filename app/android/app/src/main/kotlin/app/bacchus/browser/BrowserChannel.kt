@@ -5,6 +5,7 @@
 package app.bacchus.browser
 
 import android.os.Build
+import android.util.Log
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -182,10 +183,12 @@ class BrowserChannel(
         override fun onConnect(port: WebExtension.Port) {
             tab.readerPort?.let { old -> if (old !== port) try { old.disconnect() } catch (_: Exception) {} }
             tab.readerPort = port
+            Log.i("BacchusReader", "port open for tab ${tab.id}")
             port.setDelegate(object : WebExtension.PortDelegate {
                 override fun onPortMessage(message: Any, port: WebExtension.Port) {
                     val m = message as? JSONObject ?: return
                     if (tab.readerPort !== port) return
+                    Log.i("BacchusReader", "tab ${tab.id}: ${m.optString("type")}")
                     when (m.optString("type")) {
                         "readerable" -> emit(tab, "onReader", mapOf("readerable" to true, "on" to tab.readerOn, "url" to m.optString("url")))
                         "state" -> {

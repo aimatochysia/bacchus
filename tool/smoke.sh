@@ -168,6 +168,7 @@ if [ "$ok" = 1 ]; then
     fi
     # Reader view on a Wikipedia article.
     grep -E "^reader " smoke/tabs.txt || true
+    grep -E "bacchus-reader\]|BacchusReader" smoke/logcat.txt | tail -n 30 || true
     if ! grep -qE "^reader readerable true" smoke/tabs.txt; then
       ok=0; echo "::error::reader view: the Wikipedia article was not found to be an article"
     elif ! grep -qE "^reader shown .*on=true" smoke/tabs.txt; then
