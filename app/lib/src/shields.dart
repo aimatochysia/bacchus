@@ -149,7 +149,8 @@ class ShieldsController extends ChangeNotifier {
     await push();
   }
 
-  /// Exempts the site (host and subdomains) from resistFingerprinting. Takes
+  /// Exempts the site (its main domain and subdomains) from
+  /// resistFingerprinting. Takes
   /// effect when Bacchus restarts.
   Future<void> setFingerprintingRelaxed(String url, bool relaxed) async {
     _save(url, {'relax_fingerprinting': relaxed});
@@ -157,7 +158,16 @@ class ShieldsController extends ChangeNotifier {
     for (final e in _sites.entries) {
       if (e.value['relax_fingerprinting'] != true) continue;
       final h = Uri.tryParse(e.key)?.host;
-      if (h != null && h.isNotEmpty) hosts.addAll([h, '*.$h']);
+      if (h == null || h.isEmpty) continue;
+      // Gecko exempts a page only when its partition key (the main domain
+      // of the tab's top-level site) is exempt too, so a subdomain alone is
+      // never relaxed. List the main domain as well.
+      final main = mainDomain(e.key);
+      hosts.addAll([
+        h,
+        '*.$h',
+        if (main.isNotEmpty) ...[main, '*.$main'],
+      ]);
     }
     try {
       await _app.invokeMethod('setRfpExemptions', {

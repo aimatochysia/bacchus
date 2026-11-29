@@ -211,6 +211,24 @@ if [ "$ok" = 1 ]; then
     fi
   fi
   if [ "$ok" = 1 ] && grep -q "BACCHUS_TABS_END" smoke/logcat-after-restart.txt; then
+    # Cloudflare's check on disgrowth.net (hael's site), relaxed as a user
+    # would. Informational: screenshots every 10 s while the app logs the tab.
+    for i in $(seq 1 9); do
+      sleep 10
+      timeout 30 adb exec-out screencap -p > "smoke/cloudflare-$i.png" || true
+      if timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_CF_END"; then break; fi
+      if ! timeout 20 adb shell pidof "$pkg" >/dev/null; then ok=0; echo "process gone on the Cloudflare check"; break; fi
+    done
+    echo "---- Cloudflare check on disgrowth.net (informational) ----"
+    timeout 60 adb logcat -d -s flutter:I | sed -n 's/.*BACCHUS_CF \(.*\)$/\1/p' || true
+    timeout 60 adb logcat -d -v threadtime | grep -iE "cloudflare|turnstile|challenge-platform|cdn-cgi" | grep -v GeckoDebugConfig > smoke/cloudflare.txt || true
+    tail -n 60 smoke/cloudflare.txt
+    if grep -q "challenges.cloudflare.com.*blocked because Enhanced Tracking Protection" smoke/cloudflare.txt; then
+      ok=0; echo "::error::Cloudflare check: tracking protection blocked challenges.cloudflare.com"
+    fi
+    if grep -q "challenges.cloudflare.com.*CORS request did not succeed" smoke/cloudflare.txt; then
+      echo "::warning::Cloudflare check: a request to its challenge servers did not get through"
+    fi
     for i in $(seq 1 18); do
       if timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_YT_END"; then break; fi
       if ! timeout 20 adb shell pidof "$pkg" >/dev/null; then ok=0; echo "process gone on YouTube"; break; fi

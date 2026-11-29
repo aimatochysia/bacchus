@@ -82,7 +82,19 @@ object BacchusRuntime {
         // On-device translation (Firefox's translator). Models are fetched
         // from Mozilla only when a language is first translated.
         "browser.translations.enable" to "true",
+        // Cloudflare's challenge (Turnstile) is on Gecko's tracker lists;
+        // Firefox lets it through with its remotely updated "baseline"
+        // exceptions, which GeckoView here doesn't get. Without this every
+        // Cloudflare check loops on "Just a moment..." and then fails with
+        // "incompatible browser extension or network configuration".
+        "urlclassifier.trackingSkipURLs" to TURNSTILE,
+        "urlclassifier.features.fingerprinting.skipURLs" to TURNSTILE,
+        "urlclassifier.features.cryptomining.skipURLs" to TURNSTILE,
+        "urlclassifier.features.socialtracking.skipURLs" to TURNSTILE,
     )
+
+    // The frame and the hosts it talks to (brunhild., hagen. and so on).
+    private const val TURNSTILE = "\"*://challenges.cloudflare.com/*,*://*.challenges.cloudflare.com/*\""
 
     private val STRIP_PARAMS = arrayOf(
         "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id",
@@ -109,8 +121,10 @@ object BacchusRuntime {
     private fun writeConfig(context: Context): String {
         // Cloudflare's challenge (Turnstile) runs in a frame from this host and
         // fails ("incompatible browser extension or network configuration")
-        // when canvas, WebGL and the timezone are spoofed. Only that frame is
-        // relaxed; the site around it keeps full protection.
+        // when canvas, WebGL and the timezone are spoofed. Gecko exempts a
+        // frame only when the tab's top-level main domain is exempt too, so
+        // this takes effect on sites the user relaxed (shields.dart lists
+        // their main domains) and the frame stays protected elsewhere.
         val exempt = (ALWAYS_EXEMPT + rfpExemptions(context)).distinct()
         val yaml = buildString {
             appendLine("prefs:")

@@ -1020,6 +1020,12 @@ class _BrowserScreenState extends State<BrowserScreen> {
         log('session state of the first tab is missing a page');
       }
       log('state ${_browser.tab(ids[0])?.sessionState.length ?? 0} chars');
+      // The Cloudflare check after the restart runs on a relaxed site, as
+      // a user would set it up (relaxing is read when the engine starts).
+      await _shields.setFingerprintingRelaxed(_cfSite, true);
+      log(
+        'cf relaxed ${_shields.restartNeeded ? 'pending restart' : 'already'}',
+      );
       await _browser.selectTab(ids[0]);
       _session.flush();
       final saved = _store?.tabs().open ?? const [];
@@ -1062,7 +1068,48 @@ class _BrowserScreenState extends State<BrowserScreen> {
       // ignore: avoid_print
       print('BACCHUS_TABS_END');
     }
+    // Before YouTube, which can leave the emulator swapping for minutes.
+    await _cloudflareCheck();
     await _heavyPageCheck();
+  }
+
+  /// hael's own site behind Cloudflare, for the challenge check.
+  static const _cfSite = 'https://disgrowth.net/';
+
+  /// Smoke test: open a site behind Cloudflare's check and log what the tab
+  /// shows for a minute (tool/smoke.sh takes screenshots meanwhile).
+  /// Informational: whether the check passes depends on Cloudflare, and the
+  /// CI emulator runs from a data centre address.
+  Future<void> _cloudflareCheck() async {
+    void log(String m) {
+      // ignore: avoid_print
+      print('BACCHUS_CF $m');
+    }
+
+    final start = DateTime.now();
+    final seen = <String>[];
+    try {
+      log('rfp exempt at start ${_shields.rfpAtStart.join(',')}');
+      final id = await _browser.newTab(url: _cfSite);
+      log('opened $_cfSite');
+      for (var i = 0; i < 60; i++) {
+        final t = _browser.tab(id);
+        if (t == null) break;
+        final s = '${t.loading ? 'loading' : 'idle'} ${t.label} @ ${t.url}';
+        if (seen.isEmpty || seen.last != s) {
+          seen.add(s);
+          log('${DateTime.now().difference(start).inSeconds}s $s');
+        }
+        await Future<void>.delayed(const Duration(seconds: 1));
+      }
+      final t = _browser.tab(id);
+      log('final ${t?.label} @ ${t?.url} blocked=${t?.blocked ?? 0}');
+    } on Object catch (e) {
+      log('error $e');
+    } finally {
+      // ignore: avoid_print
+      print('BACCHUS_CF_END');
+    }
   }
 
   /// Smoke test: tool/smoke.sh sends Ctrl+T, then Ctrl+W, from a real key

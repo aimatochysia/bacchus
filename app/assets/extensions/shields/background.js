@@ -410,6 +410,14 @@ let beaconsBlocked = 0;
 // The self-test's beacon (?bacchus_beacon=1), as the engine saw it.
 const beaconProbe = [];
 
+function hostOf(url) {
+  try {
+    return new URL(url).hostname;
+  } catch (e) {
+    return "";
+  }
+}
+
 function decide(details) {
   const type = details.type;
   if (type === "main_frame" || type === "sub_frame") {
@@ -432,6 +440,8 @@ function decide(details) {
     beaconProbe.push(type + " from " + String(source).slice(0, 40));
   }
   if (off(details.tabId, source)) return {};
+  // Cloudflare's human check fails if any of its own requests is held back.
+  if (/(^|\.)challenges\.cloudflare\.com$/.test(hostOf(details.url))) return {};
   // sendBeacon and <a ping> to another site only ever track.
   if (type === "beacon" || type === "ping") {
     try {
