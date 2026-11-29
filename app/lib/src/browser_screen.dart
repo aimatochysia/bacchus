@@ -1205,11 +1205,14 @@ class _BrowserScreenState extends State<BrowserScreen> {
         log('reader no tab');
         return;
       }
-      for (var i = 0; i < 60 && !t.readerable; i++) {
+      // The tab's previous page may have been readerable too: wait for the
+      // article itself.
+      bool ready() => t.readerable && t.url.contains('wikipedia.org/wiki/');
+      for (var i = 0; i < 60 && !ready(); i++) {
         await Future<void>.delayed(const Duration(milliseconds: 500));
       }
-      log('reader readerable ${t.readerable} url ${t.url}');
-      if (!t.readerable) return;
+      log('reader readerable ${ready()} url ${t.url}');
+      if (!ready()) return;
       final got = <Map<String, dynamic>>[];
       final before = _browser.onReader;
       _browser.onReader = (tab) {
