@@ -107,6 +107,7 @@ if [ "$ok" = 1 ]; then
       if [ "$tapped" = 0 ] && timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_MEDIA_READY"; then
         size=$(timeout 20 adb shell wm size | sed -n 's/.*: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -n 1)
         w=${size% *}; h=${size#* }
+        echo "tapping the media test page at $(( ${w:-1080} / 2 )),$(( ${h:-1920} * 2 / 3 ))"
         timeout 20 adb shell input tap $(( ${w:-1080} / 2 )) $(( ${h:-1920} * 2 / 3 )) || echo "input tap failed"
         tapped=1
       fi

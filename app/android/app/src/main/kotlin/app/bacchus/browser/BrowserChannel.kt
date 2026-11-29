@@ -462,6 +462,23 @@ class BrowserChannel(
                 return null
             }
         }
+        // Site permissions. Without a delegate Gecko's requests fail, which
+        // also blocked sound started by a tap. Autoplay as in Firefox's
+        // "Block audio only": silent video may start by itself, sound only
+        // from a tap. Everything else (location, notifications, camera,
+        // storage access...) is refused: Bacchus doesn't hand them to sites.
+        s.permissionDelegate = object : GeckoSession.PermissionDelegate {
+            override fun onContentPermissionRequest(
+                session: GeckoSession,
+                perm: GeckoSession.PermissionDelegate.ContentPermission,
+            ): GeckoResult<Int> = GeckoResult.fromValue(
+                if (perm.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE) {
+                    GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                } else {
+                    GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+                },
+            )
+        }
         // Sound: which tabs play, for the mixer and the media notification.
         s.mediaSessionDelegate = object : MediaSession.Delegate {
             override fun onActivated(session: GeckoSession, mediaSession: MediaSession) {

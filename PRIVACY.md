@@ -71,6 +71,8 @@ kept in your encrypted history on the phone; you can turn this off in Settings.
 | Display over other apps | Only if you choose "Everywhere" for the floating mixer button in Settings → Audio, and only shown while a tab plays. Asked at that moment. |
 
 Bacchus does not ask for camera, microphone, location or storage permissions, so sites can't use them either.
+Sites asking for location, notifications or other permissions are refused without a prompt.
+Video without sound may start by itself; sound starts only when you tap play.
 
 ## Changes
 

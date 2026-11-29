@@ -117,8 +117,15 @@
           a.loop = true;
           a.src = testTone();
           document.body.appendChild(a);
-          document.addEventListener("click", () => a.play().catch(() => {}), { once: true });
-          document.addEventListener("touchend", () => a.play().catch(() => {}), { once: true });
+          const start = (how) => () => {
+            if (!a.paused) return;
+            a.play().then(
+              () => console.log("[bacchus-dark] media test playing (" + how + ")"),
+              (e) => console.log("[bacchus-dark] media test play failed (" + how + "): " + e),
+            );
+          };
+          document.addEventListener("click", start("click"), { once: true });
+          document.addEventListener("touchend", start("touchend"), { once: true });
           console.log("[bacchus-dark] media test ready");
         };
         if (document.body) add();

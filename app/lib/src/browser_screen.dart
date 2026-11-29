@@ -1066,7 +1066,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       // ignore: avoid_print
       print('BACCHUS_MEDIA_READY');
       var ports = 0;
-      for (var i = 0; i < 40 && ports == 0; i++) {
+      for (var i = 0; i < 60 && ports == 0; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 500));
         ports = await _browser.mediaReport(tab.id);
       }
