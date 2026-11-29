@@ -74,8 +74,17 @@
     }
     port.onMessage.addListener((m) => {
       if (!m) return;
-      if (m.style) style = Object.assign(style, m.style);
-      if (m.type === "show") show();
+      if (m.style) style = Object.assign({}, style, m.style);
+      say("asked " + m.type);
+      if (m.type === "show") {
+        try {
+          show();
+        } catch (e) {
+          error = "show: " + ((e && e.message) || String(e));
+          say(error);
+          post(state());
+        }
+      }
       else if (m.type === "style") applyStyle();
       else if (m.type === "hide") hide();
       else if (m.type === "state?") post(state());
