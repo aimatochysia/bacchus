@@ -44,6 +44,10 @@ volume settings live in memory only and are gone when the tab closes.
 While a private tab is in front, Android is told to keep Bacchus out of screenshots and to blank
 its picture in recent apps; the lock screen and the password vault do the same.
 
+Tracking protection lets one tracker-listed address through: Cloudflare's human check
+(challenges.cloudflare.com), which sites put in front of their pages. Firefox lets it through
+the same way. On a site where you relax fingerprinting protection, that check is relaxed too.
+
 Copying a link or a page address (long-press menu, or the menu's "Copy clean address") takes out the same tracking tags that Bacchus removes before loading a page, like `utm_*`, `fbclid` and `gclid`, so a shared link doesn't carry them on.
 
 ## Connections Bacchus makes on its own

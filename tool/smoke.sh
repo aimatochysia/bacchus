@@ -221,7 +221,11 @@ if [ "$ok" = 1 ]; then
     done
     echo "---- Cloudflare check on disgrowth.net (informational) ----"
     timeout 60 adb logcat -d -s flutter:I | sed -n 's/.*BACCHUS_CF \(.*\)$/\1/p' || true
-    timeout 60 adb logcat -d -v threadtime | grep -iE "cloudflare|turnstile|challenge-platform|cdn-cgi" | tail -n 60 || true
+    timeout 60 adb logcat -d -v threadtime | grep -iE "cloudflare|turnstile|challenge-platform|cdn-cgi" | grep -v GeckoDebugConfig > smoke/cloudflare.txt || true
+    tail -n 60 smoke/cloudflare.txt
+    if grep -q "challenges.cloudflare.com.*blocked because Enhanced Tracking Protection" smoke/cloudflare.txt; then
+      ok=0; echo "::error::Cloudflare check: tracking protection blocked challenges.cloudflare.com"
+    fi
     for i in $(seq 1 18); do
       if timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_YT_END"; then break; fi
       if ! timeout 20 adb shell pidof "$pkg" >/dev/null; then ok=0; echo "process gone on YouTube"; break; fi

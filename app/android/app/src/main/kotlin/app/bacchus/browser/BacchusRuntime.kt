@@ -82,7 +82,18 @@ object BacchusRuntime {
         // On-device translation (Firefox's translator). Models are fetched
         // from Mozilla only when a language is first translated.
         "browser.translations.enable" to "true",
+        // Cloudflare's challenge (Turnstile) is on Gecko's tracker lists;
+        // Firefox lets it through with its remotely updated "baseline"
+        // exceptions, which GeckoView here doesn't get. Without this every
+        // Cloudflare check loops on "Just a moment..." and then fails with
+        // "incompatible browser extension or network configuration".
+        "urlclassifier.trackingSkipURLs" to TURNSTILE,
+        "urlclassifier.features.fingerprinting.skipURLs" to TURNSTILE,
+        "urlclassifier.features.cryptomining.skipURLs" to TURNSTILE,
+        "urlclassifier.features.socialtracking.skipURLs" to TURNSTILE,
     )
+
+    private const val TURNSTILE = "\"*://challenges.cloudflare.com/*\""
 
     private val STRIP_PARAMS = arrayOf(
         "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id",
