@@ -24,6 +24,9 @@ void registerLicenses([AssetBundle? bundle]) {
     yield LicenseEntryWithLineBreaks([
       'Dark Reader',
     ], await b.loadString('assets/extensions/dark/LICENSE-darkreader.txt'));
+    yield LicenseEntryWithLineBreaks([
+      'Readability (Mozilla)',
+    ], await b.loadString('assets/extensions/dark/LICENSE-readability.txt'));
     yield const LicenseEntryWithLineBreaks(['AndroidX Biometric'], _apache);
     yield const LicenseEntryWithLineBreaks(['Filter and safety lists'], _lists);
     final crates = await b.loadString('assets/licenses/crates.tsv');

@@ -166,6 +166,18 @@ if [ "$ok" = 1 ]; then
     if ! grep -q "media test playing with sound" smoke/logcat.txt smoke/logcat-after-restart.txt 2>/dev/null; then
       echo "::warning::audio mixer: the tap did not start the tone's sound (the check ran on the muted tone)"
     fi
+    # Reader view on a Wikipedia article.
+    grep -E "^reader " smoke/tabs.txt || true
+    grep -E "bacchus-reader\]|BacchusReader" smoke/logcat-after-restart.txt | grep -v "example.com" | tail -n 30 || true
+    if ! grep -qE "^reader readerable true" smoke/tabs.txt; then
+      ok=0; echo "::error::reader view: the Wikipedia article was not found to be an article"
+    elif ! grep -qE "^reader shown .*on=true" smoke/tabs.txt; then
+      ok=0; echo "::error::reader view: it did not show"
+    elif ! grep -qE "^reader page title=\".*Dionysus.*\" words=[0-9]{4,}" smoke/tabs.txt; then
+      ok=0; echo "::error::reader view: the article's title or text is missing"
+    elif ! grep -qE "^reader closed on=false" smoke/tabs.txt; then
+      ok=0; echo "::error::reader view: it did not close"
+    fi
     if ! grep -qE "^media paused .*playing=0" smoke/tabs.txt; then
       echo "::warning::audio mixer: pause did not reach the page (needs Gecko's media session, which the silent emulator may not start)"
     fi

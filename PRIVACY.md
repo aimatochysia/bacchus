@@ -28,6 +28,9 @@ Uninstalling the app deletes everything.
 Address-bar suggestions and inline completion come from your own history and bookmarks,
 ranked on the phone. Nothing you type is sent to a search engine until you press Enter.
 
+Reader view is made on the phone from the page that is already loaded (Mozilla's Readability).
+Nothing is sent anywhere; the article's own images load from the site as they would on the page.
+
 The sound notification shows what plays and the site's name. For a private tab it says only
 "Private tab", and the locked screen only ever says "Playing in Bacchus". The audio mixer's
 volume settings live in memory only and are gone when the tab closes.

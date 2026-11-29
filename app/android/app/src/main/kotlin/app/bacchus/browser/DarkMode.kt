@@ -21,20 +21,25 @@ class DarkMode private constructor(private val runtime: GeckoRuntime) {
     var onStatus: (Map<String, Any?>) -> Unit = {}
     private var started = false
     private var extension: WebExtension? = null
-    private val pendingSessions = mutableListOf<Pair<GeckoSession, WebExtension.MessageDelegate>>()
+    private val pendingSessions = mutableListOf<Pair<GeckoSession, Map<String, WebExtension.MessageDelegate>>>()
 
     /**
-     * Messages from this extension's content scripts in [session] (the tab
-     * volume in media.js) go to [delegate], so the app knows which tab sent
-     * them.
+     * Messages from this extension's content scripts in [session] go to
+     * [delegates], by native app name ("bacchus": tab volume in media.js,
+     * "bacchus_reader": reader view in reader.js), so the app knows which
+     * tab sent them.
      */
-    fun attach(session: GeckoSession, delegate: WebExtension.MessageDelegate) {
+    fun attach(session: GeckoSession, delegates: Map<String, WebExtension.MessageDelegate>) {
         val ext = extension
         if (ext == null) {
-            pendingSessions.add(session to delegate)
+            pendingSessions.add(session to delegates)
         } else {
-            session.webExtensionController.setMessageDelegate(ext, delegate, "bacchus")
+            attachNow(ext, session, delegates)
         }
+    }
+
+    private fun attachNow(ext: WebExtension, session: GeckoSession, delegates: Map<String, WebExtension.MessageDelegate>) {
+        delegates.forEach { (app, d) -> session.webExtensionController.setMessageDelegate(ext, d, app) }
     }
 
     fun detach(session: GeckoSession) {
@@ -67,7 +72,7 @@ class DarkMode private constructor(private val runtime: GeckoRuntime) {
                 if (ext == null) return@accept
                 extension = ext
                 ext.setMessageDelegate(delegate, "bacchus")
-                pendingSessions.forEach { (s, d) -> s.webExtensionController.setMessageDelegate(ext, d, "bacchus") }
+                pendingSessions.forEach { (s, d) -> attachNow(ext, s, d) }
                 pendingSessions.clear()
             }, { e ->
                 error = e?.message

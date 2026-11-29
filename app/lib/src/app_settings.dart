@@ -119,6 +119,41 @@ class AppSettings extends ChangeNotifier {
   bool get audioMultiple => _bool('audio_multiple', false);
   set audioMultiple(bool v) => _set('audio_multiple', '$v');
 
+  // ---- reader view ----
+
+  static const readerFonts = {'sans': 'Sans serif', 'serif': 'Serif'};
+  static const readerWidths = {
+    'narrow': 'Narrow',
+    'medium': 'Medium',
+    'wide': 'Wide',
+  };
+  static const readerThemes = {
+    'auto': 'Auto',
+    'light': 'Light',
+    'sepia': 'Sepia',
+    'dark': 'Dark',
+  };
+
+  String get readerFont => _choice('reader_font', readerFonts, 'sans');
+  set readerFont(String v) => _set('reader_font', v);
+
+  /// Text size in reader view, in CSS pixels (14 to 28).
+  int get readerSize =>
+      (int.tryParse(_get('reader_size') ?? '') ?? 18).clamp(14, 28);
+  set readerSize(int v) => _set('reader_size', '${v.clamp(14, 28)}');
+
+  String get readerWidth => _choice('reader_width', readerWidths, 'medium');
+  set readerWidth(String v) => _set('reader_width', v);
+
+  /// Auto: dark when dark pages are on or the phone is in dark mode.
+  String get readerTheme => _choice('reader_theme', readerThemes, 'auto');
+  set readerTheme(String v) => _set('reader_theme', v);
+
+  String _choice(String key, Map<String, String> choices, String def) {
+    final v = _get(key);
+    return v != null && choices.containsKey(v) ? v : def;
+  }
+
   /// Android 13+ was asked for the notification permission (once).
   bool get notificationsAsked => _bool('notifications_asked', false);
   set notificationsAsked(bool v) => _set('notifications_asked', '$v');

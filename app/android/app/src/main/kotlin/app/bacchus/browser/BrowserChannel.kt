@@ -5,6 +5,7 @@
 package app.bacchus.browser
 
 import android.os.Build
+import android.util.Log
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -85,6 +86,11 @@ class BrowserChannel(
 
         /** media.js ports of this tab's frames that have media. */
         val mediaPorts = mutableListOf<WebExtension.Port>()
+
+        // ---- reader view (reader.js, top frame) ----
+        /** Port of the current page's reader.js, once it found an article. */
+        var readerPort: WebExtension.Port? = null
+        var readerOn = false
     }
 
     /** Play/pause/stop from the media notification. */
@@ -172,11 +178,58 @@ class BrowserChannel(
         }
     }
 
+    /** Reader view: reader.js says the page is an article, and how showing it went. */
+    private fun readerDelegate(tab: Tab) = object : WebExtension.MessageDelegate {
+        override fun onConnect(port: WebExtension.Port) {
+            tab.readerPort?.let { old -> if (old !== port) try { old.disconnect() } catch (_: Exception) {} }
+            tab.readerPort = port
+            Log.i("BacchusReader", "port open for tab ${tab.id}")
+            port.setDelegate(object : WebExtension.PortDelegate {
+                override fun onPortMessage(message: Any, port: WebExtension.Port) {
+                    val m = message as? JSONObject ?: return
+                    if (tab.readerPort !== port) return
+                    Log.i("BacchusReader", "tab ${tab.id}: ${m.optString("type")}")
+                    when (m.optString("type")) {
+                        "readerable" -> emit(tab, "onReader", mapOf("readerable" to true, "on" to tab.readerOn, "url" to m.optString("url")))
+                        "state" -> {
+                            tab.readerOn = m.optBoolean("on")
+                            val map = (Shields.toKotlin(m) as? Map<*, *>)?.mapKeys { "${it.key}" }?.toMutableMap() ?: mutableMapOf()
+                            map["readerable"] = true
+                            emit(tab, "onReader", map)
+                        }
+                    }
+                }
+
+                override fun onDisconnect(port: WebExtension.Port) {
+                    if (tab.readerPort !== port) return
+                    tab.readerPort = null
+                    tab.readerOn = false
+                    emit(tab, "onReader", mapOf("readerable" to false, "on" to false))
+                }
+            })
+        }
+    }
+
+    private fun readerSend(tab: Tab, type: String, style: Map<String, Any?>?): Boolean {
+        val p = tab.readerPort ?: return false
+        val msg = JSONObject().put("type", type)
+        if (style != null) msg.put("style", JSONObject(style))
+        return try {
+            p.postMessage(msg)
+            true
+        } catch (e: Exception) {
+            tab.readerPort = null
+            false
+        }
+    }
+
     private fun forgetMedia(tab: Tab) {
         tab.media = null
         tab.mediaActive = false
         tab.playing = false
         tab.mediaPorts.clear()
+        tab.readerPort = null
+        tab.readerOn = false
         dark.detach(tab.session)
     }
 
@@ -330,7 +383,7 @@ class BrowserChannel(
         val tab = Tab(nextId++, private, session)
         wire(tab)
         shields.attach(session) { count -> emit(tab, "onBlocked", count) }
-        dark.attach(session, mediaDelegate(tab))
+        dark.attach(session, mapOf("bacchus" to mediaDelegate(tab), "bacchus_reader" to readerDelegate(tab)))
         if (open) session.open(runtime)
         tabs[tab.id] = tab
         return tab
@@ -755,6 +808,17 @@ class BrowserChannel(
                 val url = call.argument<String>("url")?.takeIf { it.isNotBlank() }
                 if (url != null) tab.session.loadUri(url) else tab.session.reload()
                 result.success(tab.desktop)
+            }
+            // ---- reader view ----
+            "readerShow", "readerStyle", "readerHide", "readerState" -> {
+                val tab = tabs[call.argument<Int>("tab") ?: -1] ?: return result.error("no_tab", "no tab", null)
+                val type = when (call.method) {
+                    "readerShow" -> "show"
+                    "readerStyle" -> "style"
+                    "readerHide" -> "hide"
+                    else -> "state?"
+                }
+                result.success(readerSend(tab, type, call.argument<Map<String, Any?>>("style")))
             }
             // ---- audio mixer ----
             "mediaVolume" -> {
