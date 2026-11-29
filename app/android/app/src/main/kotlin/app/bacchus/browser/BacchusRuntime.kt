@@ -109,8 +109,10 @@ object BacchusRuntime {
     private fun writeConfig(context: Context): String {
         // Cloudflare's challenge (Turnstile) runs in a frame from this host and
         // fails ("incompatible browser extension or network configuration")
-        // when canvas, WebGL and the timezone are spoofed. Only that frame is
-        // relaxed; the site around it keeps full protection.
+        // when canvas, WebGL and the timezone are spoofed. Gecko exempts a
+        // frame only when the tab's top-level main domain is exempt too, so
+        // this takes effect on sites the user relaxed (shields.dart lists
+        // their main domains) and the frame stays protected elsewhere.
         val exempt = (ALWAYS_EXEMPT + rfpExemptions(context)).distinct()
         val yaml = buildString {
             appendLine("prefs:")
