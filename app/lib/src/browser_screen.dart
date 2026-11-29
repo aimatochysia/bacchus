@@ -1068,8 +1068,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
       // ignore: avoid_print
       print('BACCHUS_TABS_END');
     }
-    await _heavyPageCheck();
+    // Before YouTube, which can leave the emulator swapping for minutes.
     await _cloudflareCheck();
+    await _heavyPageCheck();
   }
 
   /// hael's own site behind Cloudflare, for the challenge check.

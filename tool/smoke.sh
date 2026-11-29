@@ -211,15 +211,6 @@ if [ "$ok" = 1 ]; then
     fi
   fi
   if [ "$ok" = 1 ] && grep -q "BACCHUS_TABS_END" smoke/logcat-after-restart.txt; then
-    for i in $(seq 1 18); do
-      if timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_YT_END"; then break; fi
-      if ! timeout 20 adb shell pidof "$pkg" >/dev/null; then ok=0; echo "process gone on YouTube"; break; fi
-      sleep 5
-    done
-    echo "---- heavy page (YouTube, informational: the CI emulator is often too slow for it) ----"
-    timeout 60 adb logcat -d -s flutter:I | sed -n 's/.*BACCHUS_YT \(.*\)$/\1/p' || true
-    timeout 30 adb shell top -b -n 1 -m 8 || true
-    timeout 30 adb exec-out screencap -p > smoke/youtube.png || true
     # Cloudflare's check on disgrowth.net (hael's site), relaxed as a user
     # would. Informational: screenshots every 10 s while the app logs the tab.
     for i in $(seq 1 9); do
@@ -231,6 +222,15 @@ if [ "$ok" = 1 ]; then
     echo "---- Cloudflare check on disgrowth.net (informational) ----"
     timeout 60 adb logcat -d -s flutter:I | sed -n 's/.*BACCHUS_CF \(.*\)$/\1/p' || true
     timeout 60 adb logcat -d -v threadtime | grep -iE "cloudflare|turnstile|challenge-platform|cdn-cgi" | tail -n 60 || true
+    for i in $(seq 1 18); do
+      if timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_YT_END"; then break; fi
+      if ! timeout 20 adb shell pidof "$pkg" >/dev/null; then ok=0; echo "process gone on YouTube"; break; fi
+      sleep 5
+    done
+    echo "---- heavy page (YouTube, informational: the CI emulator is often too slow for it) ----"
+    timeout 60 adb logcat -d -s flutter:I | sed -n 's/.*BACCHUS_YT \(.*\)$/\1/p' || true
+    timeout 30 adb shell top -b -n 1 -m 8 || true
+    timeout 30 adb exec-out screencap -p > smoke/youtube.png || true
   fi
   timeout 60 adb logcat -d -v threadtime > smoke/logcat.txt || true
   echo "---- web console (dev builds) ----"
