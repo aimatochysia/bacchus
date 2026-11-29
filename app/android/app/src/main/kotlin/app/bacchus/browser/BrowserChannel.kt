@@ -383,7 +383,7 @@ class BrowserChannel(
         val tab = Tab(nextId++, private, session)
         wire(tab)
         shields.attach(session) { count -> emit(tab, "onBlocked", count) }
-        dark.attach(session, mapOf("bacchus" to mediaDelegate(tab), "bacchus-reader" to readerDelegate(tab)))
+        dark.attach(session, mapOf("bacchus" to mediaDelegate(tab), "bacchus_reader" to readerDelegate(tab)))
         if (open) session.open(runtime)
         tabs[tab.id] = tab
         return tab

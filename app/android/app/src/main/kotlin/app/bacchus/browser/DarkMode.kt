@@ -26,7 +26,7 @@ class DarkMode private constructor(private val runtime: GeckoRuntime) {
     /**
      * Messages from this extension's content scripts in [session] go to
      * [delegates], by native app name ("bacchus": tab volume in media.js,
-     * "bacchus-reader": reader view in reader.js), so the app knows which
+     * "bacchus_reader": reader view in reader.js), so the app knows which
      * tab sent them.
      */
     fun attach(session: GeckoSession, delegates: Map<String, WebExtension.MessageDelegate>) {

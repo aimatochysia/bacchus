@@ -7,7 +7,7 @@
 // reader view). Everything runs on the phone.
 //
 // When a page looks like an article, this opens a port to the app
-// ("bacchus-reader"; it arrives at the tab's own session) and says so:
+// ("bacchus_reader"; it arrives at the tab's own session) and says so:
 //   -> {type: "readerable", url, readerable: true}
 // The app then sends:
 //   <- {type: "show", style}   show the article in place of the page
@@ -66,7 +66,7 @@
   function connect() {
     if (port) return true;
     try {
-      port = browser.runtime.connectNative("bacchus-reader");
+      port = browser.runtime.connectNative("bacchus_reader");
     } catch (e) {
       port = null;
       say("connect failed: " + ((e && e.message) || e));
@@ -98,7 +98,14 @@
       say("readerable check failed: " + ((e && e.message) || e));
       ok = false;
     }
-    say("readerable " + ok + " on " + location.href + " state " + document.readyState);
+    let text = 0;
+    try {
+      text = (document.body && document.body.textContent.trim().length) || 0;
+    } catch (e) {}
+    say(
+      "readerable " + ok + " on " + location.href + " state " + document.readyState +
+        " p " + document.querySelectorAll("p").length + " text " + text,
+    );
     if (!ok) return;
     checkedUrl = location.href;
     if (connect()) post({ type: "readerable", url: location.href, readerable: true });
