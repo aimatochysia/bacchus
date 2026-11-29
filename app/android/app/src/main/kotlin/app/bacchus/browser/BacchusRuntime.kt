@@ -93,7 +93,8 @@ object BacchusRuntime {
         "urlclassifier.features.socialtracking.skipURLs" to TURNSTILE,
     )
 
-    private const val TURNSTILE = "\"*://challenges.cloudflare.com/*\""
+    // The frame and the hosts it talks to (brunhild., hagen. and so on).
+    private const val TURNSTILE = "\"*://challenges.cloudflare.com/*,*://*.challenges.cloudflare.com/*\""
 
     private val STRIP_PARAMS = arrayOf(
         "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id",

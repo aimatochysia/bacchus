@@ -226,6 +226,9 @@ if [ "$ok" = 1 ]; then
     if grep -q "challenges.cloudflare.com.*blocked because Enhanced Tracking Protection" smoke/cloudflare.txt; then
       ok=0; echo "::error::Cloudflare check: tracking protection blocked challenges.cloudflare.com"
     fi
+    if grep -q "challenges.cloudflare.com.*CORS request did not succeed" smoke/cloudflare.txt; then
+      echo "::warning::Cloudflare check: a request to its challenge servers did not get through"
+    fi
     for i in $(seq 1 18); do
       if timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_YT_END"; then break; fi
       if ! timeout 20 adb shell pidof "$pkg" >/dev/null; then ok=0; echo "process gone on YouTube"; break; fi
