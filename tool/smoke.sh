@@ -173,7 +173,7 @@ if [ "$ok" = 1 ]; then
       ok=0; echo "::error::reader view: the Wikipedia article was not found to be an article"
     elif ! grep -qE "^reader shown .*on=true" smoke/tabs.txt; then
       ok=0; echo "::error::reader view: it did not show"
-    elif ! grep -qE "^reader page title=\".*Dionysus.*\" words=[0-9]{3,}" smoke/tabs.txt; then
+    elif ! grep -qE "^reader page title=\".*Dionysus.*\" words=[0-9]{4,}" smoke/tabs.txt; then
       ok=0; echo "::error::reader view: the article's title or text is missing"
     elif ! grep -qE "^reader closed on=false" smoke/tabs.txt; then
       ok=0; echo "::error::reader view: it did not close"

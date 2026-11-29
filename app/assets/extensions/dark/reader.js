@@ -184,6 +184,10 @@
 
   function parse() {
     const doc = document.cloneNode(true);
+    // Collapsed sections (Wikipedia's mobile pages) are hidden="until-found":
+    // part of the text, shown by find in page, but Readability skips hidden
+    // nodes.
+    for (const el of Array.from(doc.querySelectorAll('[hidden="until-found"]'))) el.removeAttribute("hidden");
     const r = new Readability(doc, { serializer: (el) => el, charThreshold: 300 });
     const a = r.parse();
     if (!a || !a.content) return null;
