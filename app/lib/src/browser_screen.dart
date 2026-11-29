@@ -34,6 +34,7 @@ import 'settings_screen.dart';
 import 'shields.dart';
 import 'shields_sheet.dart';
 import 'mixer_sheet.dart';
+import 'reader_sheet.dart';
 import 'site_prefs.dart';
 import 'tab_session.dart';
 import 'tabs_sheet.dart';
@@ -67,6 +68,7 @@ enum _Menu {
   desktop,
   zoom,
   mixer,
+  reader,
 }
 
 class BrowserScreen extends StatefulWidget {
@@ -244,6 +246,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
       if (kDevBuild) 'mediaTest': true,
     };
     _browser.onMedia = _onMedia;
+    _browser.onReader = _onReader;
+    _settings.addListener(_syncReader);
     _settings.addListener(_syncAudio);
     _syncAudio();
     _prefs.addListener(_onPrefs);
@@ -360,6 +364,71 @@ class _BrowserScreenState extends State<BrowserScreen> {
           .invokeMethod<bool>('askNotifications')
           .catchError((Object _) => false);
     }
+  }
+
+  // ---- reader view ----
+
+  bool get _darkLook =>
+      _settings.darkPages ||
+      MediaQuery.platformBrightnessOf(context) == Brightness.dark;
+
+  Map<String, Object> get _readerStyle =>
+      readerStyle(_settings, dark: _darkLook);
+
+  String _readerStyleSent = '';
+
+  /// Settings changed: restyle every tab showing reader view.
+  void _syncReader() {
+    if (!mounted) return;
+    final style = _readerStyle;
+    final key = style.toString();
+    if (key == _readerStyleSent) return;
+    _readerStyleSent = key;
+    for (final t in _browser.tabs.where((t) => t.readerOn)) {
+      _browser.readerStyle(t.id, style).catchError((Object _) => false);
+    }
+  }
+
+  void _onReader(TabState t) {
+    if (t.readerError.isNotEmpty && t.id == _browser.active?.id) {
+      _snack("Reader view couldn't find an article on this page");
+    }
+  }
+
+  /// The reader button: shows reader view, or its controls when it shows.
+  Future<void> _toggleReader() async {
+    final t = _browser.active;
+    if (t == null || !t.readerable) return;
+    if (t.readerOn) {
+      _showReaderSheet();
+      return;
+    }
+    final style = _readerStyle;
+    _readerStyleSent = style.toString();
+    bool ok;
+    try {
+      ok = await _browser.readerShow(t.id, style);
+    } on Object {
+      ok = false;
+    }
+    if (!ok) _snack('Reader view is not available on this page any more');
+  }
+
+  void _showReaderSheet() {
+    final t = _browser.active;
+    if (t == null || !mounted) return;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheet) => ReaderSheet(
+        settings: _settings,
+        onClose: () {
+          Navigator.of(sheet).pop();
+          _browser.readerHide(t.id).catchError((Object _) => false);
+        },
+      ),
+    );
   }
 
   void _showMixer() {
@@ -544,6 +613,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
       return;
     }
     final active = _browser.active;
+    if (active != null && active.readerOn) {
+      await _browser.readerHide(active.id).catchError((Object _) => false);
+      return;
+    }
     if (active != null && _blocked.containsKey(active.id)) {
       setState(() => _blocked.remove(active.id));
       return;
@@ -953,6 +1026,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       await _keysCheck(log);
       await _sitePrefsCheck(log);
       await _mediaCheck(log);
+      await _readerCheck(log);
     } on Object catch (e) {
       log('error $e');
     } finally {
@@ -1117,6 +1191,80 @@ class _BrowserScreenState extends State<BrowserScreen> {
         await _browser.setMuted(t.id, false).catchError((Object _) {});
       }
       log('media done');
+    }
+  }
+
+  /// Smoke test: reader view on a real article (Wikipedia): the page is
+  /// found to be an article, reader view shows it with its title and text,
+  /// takes a new style, and closes again.
+  Future<void> _readerCheck(void Function(String) log) async {
+    try {
+      await _browser.load('https://en.m.wikipedia.org/wiki/Dionysus');
+      final t = _browser.active;
+      if (t == null) {
+        log('reader no tab');
+        return;
+      }
+      for (var i = 0; i < 60 && !t.readerable; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+      log('reader readerable ${t.readerable} url ${t.url}');
+      if (!t.readerable) return;
+      final got = <Map<String, dynamic>>[];
+      final before = _browser.onReader;
+      _browser.onReader = (tab) {
+        before?.call(tab);
+        if (tab.id == t.id) {
+          got.add({'on': tab.readerOn, 'error': tab.readerError});
+        }
+      };
+      try {
+        final sent = await _browser.readerShow(t.id, {
+          'font': 'serif',
+          'size': 20,
+          'width': 'medium',
+          'theme': 'sepia',
+        });
+        for (var i = 0; i < 20 && !t.readerOn && t.readerError.isEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+        }
+        log('reader shown sent=$sent on=${t.readerOn} error=${t.readerError}');
+        final r = await _pageReader(t);
+        log('reader page $r');
+        await _browser.readerStyle(t.id, {'theme': 'dark', 'size': 24});
+        await _browser.readerHide(t.id);
+        for (var i = 0; i < 20 && t.readerOn; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+        }
+        log('reader closed on=${t.readerOn} events=${got.length}');
+      } finally {
+        _browser.onReader = before;
+      }
+    } on Object catch (e) {
+      log('reader error $e');
+    }
+  }
+
+  /// The reader state the page reports (title, words), for the smoke test.
+  Future<String> _pageReader(TabState t) async {
+    final done = Completer<String>();
+    final before = _browser.onEvent;
+    _browser.onEvent = (method, value) {
+      before?.call(method, value);
+      if (method == 'onReader' && value is Map && !done.isCompleted) {
+        done.complete(
+          'title="${value['title']}" words=${value['words']} on=${value['on']}',
+        );
+      }
+    };
+    try {
+      await _browser.readerState(t.id);
+      return await done.future.timeout(
+        const Duration(seconds: 5),
+        onTimeout: () => 'no answer',
+      );
+    } finally {
+      _browser.onEvent = before;
     }
   }
 
@@ -2215,6 +2363,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
         setState(() => _zooming = true);
       case _Menu.mixer:
         _showMixer();
+      case _Menu.reader:
+        _toggleReader();
     }
   }
 
@@ -2237,6 +2387,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     _suggest.dispose();
     _settings.removeListener(_syncPullDistance);
     _settings.removeListener(_syncAudio);
+    _settings.removeListener(_syncReader);
     _prefs.removeListener(_onPrefs);
     _prefs.dispose();
     _findText.dispose();
@@ -2280,6 +2431,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
       desktop: _desktopNow,
       zoom: _zoomNow,
       webPage: _browser.url.startsWith('http'),
+      readerable: _browser.active?.readerable ?? false,
+      readerOn: _browser.active?.readerOn ?? false,
+      onReader: _toggleReader,
     );
     return PopScope(
       canPop: false,
@@ -2467,7 +2621,15 @@ class _Toolbar extends StatelessWidget {
     this.desktop = false,
     this.zoom = 100,
     this.webPage = false,
+    this.readerable = false,
+    this.readerOn = false,
+    this.onReader,
   });
+
+  /// The page is an article (reader view can show it), and whether it does.
+  final bool readerable;
+  final bool readerOn;
+  final VoidCallback? onReader;
 
   /// A web page (http or https) is shown, so page actions apply.
   final bool webPage;
@@ -2549,6 +2711,23 @@ class _Toolbar extends StatelessWidget {
                   borderRadius: BorderRadius.circular(24),
                   borderSide: BorderSide.none,
                 ),
+                suffixIcon: readerable
+                    ? IconButton(
+                        tooltip: readerOn
+                            ? 'Reader view settings'
+                            : 'Reader view',
+                        isSelected: readerOn,
+                        onPressed: onReader,
+                        icon: const Icon(
+                          Icons.chrome_reader_mode_outlined,
+                          size: 20,
+                        ),
+                        selectedIcon: const Icon(
+                          Icons.chrome_reader_mode,
+                          size: 20,
+                        ),
+                      )
+                    : null,
                 prefixIcon: IconButton(
                   tooltip: 'Shields',
                   onPressed: onShields,
@@ -2628,6 +2807,14 @@ class _Toolbar extends StatelessWidget {
               item(_Menu.mixer, Icons.graphic_eq, 'Sound'),
               const PopupMenuDivider(),
               item(_Menu.find, Icons.find_in_page_outlined, 'Find in page'),
+              item(
+                _Menu.reader,
+                Icons.chrome_reader_mode_outlined,
+                browser.active?.readerOn == true
+                    ? 'Reader view settings'
+                    : 'Reader view',
+                enabled: browser.active?.readerable == true,
+              ),
               item(
                 _Menu.copyAddress,
                 Icons.content_copy,

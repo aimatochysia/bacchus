@@ -49,6 +49,17 @@ class TabState {
   int volume = 100;
   bool muted = false;
 
+  // ---- reader view ----
+
+  /// The page looks like an article, so reader view can show it.
+  bool readerable = false;
+
+  /// Reader view is showing.
+  bool readerOn = false;
+
+  /// Why the last try to show reader view failed, or ''.
+  String readerError = '';
+
   /// Search query sent with the next Startpage load (POST search), so the
   /// history entry can show it even though the URL doesn't.
   String? pendingQuery;
@@ -158,6 +169,9 @@ class BrowserController extends ChangeNotifier {
   /// What media.js in a tab's frame reported (count, volumes; for checks).
   void Function(TabState tab, Map<String, dynamic> report)? onMediaReport;
 
+  /// Reader view state changed for a tab (readerable, on, error).
+  void Function(TabState tab)? onReader;
+
   /// Download events (onDownloadStart/Progress/Done/Failed) with their data.
   void Function(String event, Map<String, dynamic> data)? onDownload;
 
@@ -262,6 +276,31 @@ class BrowserController extends ChangeNotifier {
   /// Pull to reload distance in dp; 0 turns it off.
   Future<void> setPullDistance(int dp) =>
       _channel.invokeMethod('setPullDistance', {'dp': dp});
+
+  // ---- reader view ----
+
+  /// Shows [tab]'s page in reader view with [style] (font, size, width,
+  /// theme); false if the page can't take it (not an article any more).
+  Future<bool> readerShow(int tab, Map<String, Object> style) async =>
+      await _channel.invokeMethod<bool>('readerShow', {
+        'tab': tab,
+        'style': style,
+      }) ??
+      false;
+
+  Future<bool> readerStyle(int tab, Map<String, Object> style) async =>
+      await _channel.invokeMethod<bool>('readerStyle', {
+        'tab': tab,
+        'style': style,
+      }) ??
+      false;
+
+  Future<bool> readerHide(int tab) async =>
+      await _channel.invokeMethod<bool>('readerHide', {'tab': tab}) ?? false;
+
+  /// Asks for a fresh reader state ([onReader]); false if not readerable.
+  Future<bool> readerState(int tab) async =>
+      await _channel.invokeMethod<bool>('readerState', {'tab': tab}) ?? false;
 
   // ---- audio mixer ----
 
@@ -521,6 +560,9 @@ class BrowserController extends ChangeNotifier {
       case 'onPageStart':
         t.url = value as String;
         t.loading = true;
+        t.readerable = false;
+        t.readerOn = false;
+        t.readerError = '';
         if (Uri.tryParse(t.url)?.host == 'www.startpage.com' &&
             t.url.contains('/sp/search')) {
           if (t.pendingQuery != null) t.query = t.pendingQuery;
@@ -568,6 +610,12 @@ class BrowserController extends ChangeNotifier {
         t.volume = (m['volume'] as int?) ?? t.volume;
         t.muted = m['muted'] == true;
         onMedia?.call(t);
+      case 'onReader':
+        final m = Map<String, dynamic>.from(value as Map);
+        t.readerable = m['readerable'] == true;
+        t.readerOn = m['on'] == true;
+        t.readerError = (m['error'] as String?) ?? '';
+        onReader?.call(t);
       case 'onMediaReport':
         onMediaReport?.call(t, Map<String, dynamic>.from(value as Map));
         return null;
