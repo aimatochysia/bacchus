@@ -22,6 +22,7 @@ import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.GeckoWebExecutor
 import org.mozilla.geckoview.MediaSession
+import org.mozilla.geckoview.TranslationsController
 import org.mozilla.geckoview.WebExtension
 import org.json.JSONObject
 import android.hardware.input.InputManager
@@ -532,6 +533,20 @@ class BrowserChannel(
                 },
             )
         }
+        // Translation: Gecko says when a page is in another language, and how
+        // translating it goes. Models download once per language.
+        s.setTranslationsSessionDelegate(object : TranslationsController.SessionTranslation.Delegate {
+            override fun onOfferTranslate(session: GeckoSession) =
+                emit(tab, "onTranslate", mapOf("offer" to true))
+
+            override fun onExpectedTranslate(session: GeckoSession) =
+                emit(tab, "onTranslate", mapOf("expected" to true))
+
+            override fun onTranslationStateChange(
+                session: GeckoSession,
+                translationState: TranslationsController.SessionTranslation.TranslationState?,
+            ) = emit(tab, "onTranslate", Translation.state(translationState))
+        })
         // Sound: which tabs play, for the mixer and the media notification.
         s.mediaSessionDelegate = object : MediaSession.Delegate {
             override fun onActivated(session: GeckoSession, mediaSession: MediaSession) {
@@ -809,6 +824,12 @@ class BrowserChannel(
                 if (url != null) tab.session.loadUri(url) else tab.session.reload()
                 result.success(tab.desktop)
             }
+            // ---- translation ----
+            in Translation.SESSION_METHODS -> {
+                val tab = tabs[call.argument<Int>("tab") ?: -1] ?: return result.error("no_tab", "no tab", null)
+                Translation.session(tab.session, call, result)
+            }
+            in Translation.RUNTIME_METHODS -> Translation.runtime(call, result)
             // ---- reader view ----
             "readerShow", "readerStyle", "readerHide", "readerState" -> {
                 val tab = tabs[call.argument<Int>("tab") ?: -1] ?: return result.error("no_tab", "no tab", null)

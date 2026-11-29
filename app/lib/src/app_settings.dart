@@ -119,6 +119,10 @@ class AppSettings extends ChangeNotifier {
   bool get audioMultiple => _bool('audio_multiple', false);
   set audioMultiple(bool v) => _set('audio_multiple', '$v');
 
+  /// Show the translate button on pages in other languages.
+  bool get translateOffer => _bool('translate_offer', true);
+  set translateOffer(bool v) => _set('translate_offer', '$v');
+
   // ---- reader view ----
 
   static const readerFonts = {'sans': 'Sans serif', 'serif': 'Serif'};

@@ -28,6 +28,10 @@ Uninstalling the app deletes everything.
 Address-bar suggestions and inline completion come from your own history and bookmarks,
 ranked on the phone. Nothing you type is sent to a search engine until you press Enter.
 
+Translation runs on the phone with Firefox's translator. Downloaded languages stay in app storage
+until you delete them in Settings → Translation; your "always" and "never" choices are kept with
+the browser engine's site settings. A private tab never saves "Never translate this site".
+
 Reader view is made on the phone from the page that is already loaded (Mozilla's Readability).
 Nothing is sent anywhere; the article's own images load from the site as they would on the page.
 
@@ -47,6 +51,7 @@ Apart from the sites you open, Bacchus only connects to:
 | Safety lists (URLhaus data from malware-filter.gitlab.io or its mirrors, phishing.army) | Once a day (on by default, can be turned off in Settings) | A plain download request, no cookies |
 | MalwareBazaar hash list (bazaar.abuse.ch) | Once a day, only if you added your own abuse.ch Auth-Key in Settings | The download request with your key |
 | Encrypted DNS (Quad9, dns.quad9.net) | For every site name looked up | The site name, encrypted. Quad9 is a non-profit that does not log IP addresses. |
+| Translation models (Mozilla: firefox.settings.services.mozilla.com and its download servers) | Only the first time you translate from or into a language, or download one in Settings → Translation | A plain request for the language model files, no cookies. The page text is never sent: translation runs on the phone. |
 | VirusTotal | **Off by default.** Only after you turn it on and add your own API key | The SHA-256 hash of a downloaded file, never the file |
 
 Bacchus never checks the pages you visit against an online service. Google Safe

@@ -31,6 +31,7 @@ class SettingsScreen extends StatelessWidget {
     this.sitePrefs,
     this.canDrawOverlays,
     this.askOverlay,
+    this.onTranslation,
   });
 
   /// "Display over other apps" is allowed (floating button Everywhere).
@@ -38,6 +39,9 @@ class SettingsScreen extends StatelessWidget {
 
   /// Opens Android's screen to allow it.
   final Future<bool> Function()? askOverlay;
+
+  /// Opens Settings → Translation (languages and sites).
+  final VoidCallback? onTranslation;
 
   /// Zoom levels and desktop choices kept per site.
   final SitePrefs? sitePrefs;
@@ -652,6 +656,26 @@ class SettingsScreen extends StatelessWidget {
                       builder: (_) => SitePrefsScreen(prefs: prefs),
                     ),
                   ),
+                ),
+              section('Translation'),
+              SwitchListTile(
+                secondary: const Icon(Icons.translate),
+                title: const Text('Offer to translate pages'),
+                subtitle: const Text(
+                  'A translate button shows on pages in other languages. '
+                  'Pages are translated on this phone.',
+                ),
+                value: s.translateOffer,
+                onChanged: (v) => s.translateOffer = v,
+              ),
+              if (onTranslation != null)
+                ListTile(
+                  leading: const Icon(Icons.language),
+                  title: const Text('Languages and sites'),
+                  subtitle: const Text(
+                    'Downloaded languages, always or never translate',
+                  ),
+                  onTap: onTranslation,
                 ),
               section('Audio'),
               ListTile(
