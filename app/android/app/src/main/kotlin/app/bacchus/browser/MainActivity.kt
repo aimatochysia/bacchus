@@ -75,6 +75,40 @@ class MainActivity : FlutterFragmentActivity() {
         if (burnOnExit) ExitService.set(applicationContext, true)
     }
 
+    // The floating mixer button over other apps shows only while Bacchus
+    // itself is not on screen.
+    override fun onStart() {
+        super.onStart()
+        MediaHub.setAppVisible(applicationContext, true)
+    }
+
+    override fun onStop() {
+        MediaHub.setAppVisible(applicationContext, false)
+        super.onStop()
+    }
+
+    /** The media notification or the floating button opened Bacchus. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        when (val open = intent.getStringExtra(MediaService.EXTRA_OPEN)) {
+            null -> {}
+            "mixer" -> browser?.shortcut("mixer")
+            else -> open.removePrefix("tab:").toIntOrNull()?.let { browser?.showTab(it) }
+        }
+    }
+
+    private var pendingNotify: MethodChannel.Result? = null
+
+    @Deprecated("Activity result API is not used here")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        @Suppress("DEPRECATION")
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_NOTIFY) return
+        pendingNotify?.success(grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED)
+        pendingNotify = null
+    }
+
     /** The engine [browser] was made for. */
     private var configured: FlutterEngine? = null
 
@@ -181,6 +215,23 @@ class MainActivity : FlutterFragmentActivity() {
                             }.start()
                         }
                     }
+                    // The media notification needs this on Android 13+;
+                    // asked the first time a page plays sound.
+                    "askNotifications" -> {
+                        if (android.os.Build.VERSION.SDK_INT < 33 ||
+                            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                        ) {
+                            result.success(true)
+                        } else {
+                            pendingNotify?.success(false)
+                            pendingNotify = result
+                            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFY)
+                        }
+                    }
+                    "notificationsAllowed" -> result.success(
+                        android.os.Build.VERSION.SDK_INT < 33 ||
+                            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED,
+                    )
                     "restart" -> {
                         result.success(null)
                         val intent = packageManager.getLaunchIntentForPackage(packageName)
@@ -304,6 +355,7 @@ class MainActivity : FlutterFragmentActivity() {
     companion object {
         private const val REQUEST_SAVE = 4201
         private const val REQUEST_OPEN = 4202
+        private const val REQUEST_NOTIFY = 4203
         private const val MAX_OPEN_BYTES = 20 * 1024 * 1024
         private const val PAGE_PDF_DIR = "pagepdf"
     }

@@ -92,6 +92,37 @@ class AppSettings extends ChangeNotifier {
   set pullDistance(int v) =>
       _set('pull_distance', '${pullDistances.containsKey(v) ? v : 120}');
 
+  // ---- audio ----
+
+  /// Floating mixer button: 'off' (mixer in the menu only), 'app' (over
+  /// Bacchus while a tab plays) or 'everywhere' (over other apps too, needs
+  /// Android's "Display over other apps").
+  static const audioFloatingChoices = {
+    'off': 'Off',
+    'app': 'In Bacchus',
+    'everywhere': 'Everywhere',
+  };
+  String get audioFloating {
+    final v = _get('audio_floating');
+    return audioFloatingChoices.containsKey(v) ? v! : 'app';
+  }
+
+  set audioFloating(String v) =>
+      _set('audio_floating', audioFloatingChoices.containsKey(v) ? v : 'app');
+
+  /// Sound keeps playing when Bacchus is in the background (with a media
+  /// notification).
+  bool get audioBackground => _bool('audio_background', true);
+  set audioBackground(bool v) => _set('audio_background', '$v');
+
+  /// Several tabs may play at once. Off: a tab that starts pauses the rest.
+  bool get audioMultiple => _bool('audio_multiple', false);
+  set audioMultiple(bool v) => _set('audio_multiple', '$v');
+
+  /// Android 13+ was asked for the notification permission (once).
+  bool get notificationsAsked => _bool('notifications_asked', false);
+  set notificationsAsked(bool v) => _set('notifications_asked', '$v');
+
   /// Trackers blocked today, as "YYYY-MM-DD count" (for the new tab page).
   String get blockedToday => _get('blocked_today') ?? '';
   set blockedToday(String v) => _set('blocked_today', v);

@@ -8,6 +8,7 @@ import android.util.Log
 import org.json.JSONObject
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
+import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.WebExtension
 
 /**
@@ -19,6 +20,26 @@ class DarkMode private constructor(private val runtime: GeckoRuntime) {
     /** Where status goes: the current BrowserChannel (see [get]). */
     var onStatus: (Map<String, Any?>) -> Unit = {}
     private var started = false
+    private var extension: WebExtension? = null
+    private val pendingSessions = mutableListOf<Pair<GeckoSession, WebExtension.MessageDelegate>>()
+
+    /**
+     * Messages from this extension's content scripts in [session] (the tab
+     * volume in media.js) go to [delegate], so the app knows which tab sent
+     * them.
+     */
+    fun attach(session: GeckoSession, delegate: WebExtension.MessageDelegate) {
+        val ext = extension
+        if (ext == null) {
+            pendingSessions.add(session to delegate)
+        } else {
+            session.webExtensionController.setMessageDelegate(ext, delegate, "bacchus")
+        }
+    }
+
+    fun detach(session: GeckoSession) {
+        pendingSessions.removeAll { it.first === session }
+    }
 
     private var port: WebExtension.Port? = null
 
@@ -43,7 +64,11 @@ class DarkMode private constructor(private val runtime: GeckoRuntime) {
             }
             .accept({ ext ->
                 Log.i(TAG, "installed ${ext?.metaData?.version}, private ${ext?.metaData?.allowedInPrivateBrowsing}")
-                ext?.setMessageDelegate(delegate, "bacchus")
+                if (ext == null) return@accept
+                extension = ext
+                ext.setMessageDelegate(delegate, "bacchus")
+                pendingSessions.forEach { (s, d) -> s.webExtensionController.setMessageDelegate(ext, d, "bacchus") }
+                pendingSessions.clear()
             }, { e ->
                 error = e?.message
                 Log.w(TAG, "install failed: $error")

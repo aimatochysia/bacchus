@@ -98,9 +98,19 @@ if [ "$ok" = 1 ]; then
       sleep 2
       timeout 20 adb shell input keycombination 113 51 || echo "keycombination Ctrl+W failed"
     fi
-    # Then desktop site and zoom checks, before BACCHUS_TABS_END.
-    for i in $(seq 1 60); do
+    # Then desktop site and zoom checks, then the audio mixer (the test
+    # tone starts muted; a tap after BACCHUS_MEDIA_READY turns its sound on),
+    # before BACCHUS_TABS_END.
+    tapped=0
+    for i in $(seq 1 80); do
       if timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_TABS_END"; then break; fi
+      if [ "$tapped" = 0 ] && timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_MEDIA_READY"; then
+        size=$(timeout 20 adb shell wm size | sed -n 's/.*: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -n 1)
+        w=${size% *}; h=${size#* }
+        echo "tapping the media test page at $(( ${w:-1080} / 2 )),$(( ${h:-1920} * 2 / 3 ))"
+        timeout 20 adb shell input tap $(( ${w:-1080} / 2 )) $(( ${h:-1920} * 2 / 3 )) || echo "input tap failed"
+        tapped=1
+      fi
       if ! timeout 20 adb shell pidof "$pkg" >/dev/null; then ok=0; echo "process gone after the restart"; break; fi
       sleep 5
     done
@@ -141,6 +151,26 @@ if [ "$ok" = 1 ]; then
     fi
     if ! grep -qx "desktop saved after reset 0" smoke/tabs.txt; then
       ok=0; echo "::error::zoom/desktop: reset left something saved"
+    fi
+    # Audio mixer: the page's own volume follows the mixer.
+    grep -E "^media " smoke/tabs.txt || true
+    if ! grep -qE "^media ports [1-9]" smoke/tabs.txt; then
+      ok=0; echo "::error::audio mixer: the test tone never connected to the app (tapped=$tapped)"
+    elif ! grep -qE "^media volume30 .*volumes=0\.3(,|$)" smoke/tabs.txt; then
+      ok=0; echo "::error::audio mixer: 30 % did not reach the page's audio"
+    elif ! grep -qE "^media volume100 .*volumes=1(\.0)?(,|$)" smoke/tabs.txt; then
+      ok=0; echo "::error::audio mixer: back to 100 % did not reach the page's audio"
+    elif ! grep -qE "^media muted true .*volumes=0(\.0)?(,|$)" smoke/tabs.txt; then
+      ok=0; echo "::error::audio mixer: mute did not silence the page's audio"
+    fi
+    if ! grep -q "media test playing with sound" smoke/logcat.txt smoke/logcat-after-restart.txt 2>/dev/null; then
+      echo "::warning::audio mixer: the tap did not start the tone's sound (the check ran on the muted tone)"
+    fi
+    if ! grep -qE "^media paused .*playing=0" smoke/tabs.txt; then
+      echo "::warning::audio mixer: pause did not reach the page (needs Gecko's media session, which the silent emulator may not start)"
+    fi
+    if ! grep -qE "^media session active=true" smoke/tabs.txt; then
+      echo "::warning::audio mixer: Gecko's media session did not start (the emulator has no audio device)"
     fi
   fi
   if [ "$ok" = 1 ] && grep -q "BACCHUS_TABS_END" smoke/logcat-after-restart.txt; then
