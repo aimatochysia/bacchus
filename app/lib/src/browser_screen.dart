@@ -24,6 +24,7 @@ import 'downloads.dart';
 import 'downloads_sheet.dart';
 import 'keyboard.dart';
 import 'library_screen.dart';
+import 'look.dart';
 import 'new_tab_page.dart';
 import 'popup_chip.dart';
 import 'popup_policy.dart';
@@ -41,11 +42,13 @@ import 'tab_session.dart';
 import 'tabs_sheet.dart';
 import 'url_input.dart';
 
-/// Colors for private tabs: always dark, so a private tab is obvious.
-final privateTheme = ThemeData(
-  colorSchemeSeed: const Color(0xFF5B1A8C),
-  brightness: Brightness.dark,
-);
+/// Colors for private tabs: always dark and in the private accent (deep
+/// purple by default), so a private tab is obvious.
+ThemeData privateThemeFor(int accent) =>
+    ThemeData(colorSchemeSeed: Color(accent), brightness: Brightness.dark);
+
+/// The toolbar and status bar colour of a private tab.
+Color privateBarColor(ThemeData t) => t.colorScheme.primaryContainer;
 
 enum _Menu {
   forward,
@@ -192,6 +195,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
   void initState() {
     super.initState();
     _browser.addListener(_onBrowserChanged);
+    _backgrounds.addListener(_onBackgrounds);
+    _backgrounds.load();
     _browser.onPopup = _onPopup;
     _browser.onPageLoaded = _recordVisit;
     _browser.onCheckLoad = _checkLoad;
@@ -279,6 +284,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     settings: _settings,
   );
   late final BlockedToday _blockedToday = BlockedToday(_settings);
+  late final Backgrounds _backgrounds = Backgrounds(_settings);
 
   void _onSuggest() {
     if (mounted) setState(() {});
@@ -791,7 +797,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                   }),
                   if (!tab.private)
                     item(
-                      Icons.visibility_off_outlined,
+                      Icons.masks_outlined,
                       'Open in private tab',
                       () => _browser.newTab(url: link, private: true),
                     ),
@@ -1049,6 +1055,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       await _mediaCheck(log);
       await _readerCheck(log);
       await _translateCheck(log);
+      await _lookCheck(log);
     } on Object catch (e) {
       log('error $e');
     } finally {
@@ -1359,6 +1366,48 @@ class _BrowserScreenState extends State<BrowserScreen> {
       log('translate models left ${left.length}');
     } on Object catch (e) {
       log('translate error $e');
+    }
+  }
+
+  /// Smoke test: tab card previews and the private look. A preview of a
+  /// real page is a JPEG of a few kB; a private tab in front blocks
+  /// screenshots, and a normal one does not.
+  Future<void> _lookCheck(void Function(String) log) async {
+    try {
+      final t = _browser.active;
+      if (t == null) return;
+      await _browser.load('https://example.com/?bacchus_look=1');
+      for (
+        var i = 0;
+        i < 40 && (t.loading || !t.url.contains('bacchus_look'));
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
+      // Let the page paint.
+      await Future<void>.delayed(const Duration(seconds: 1));
+      await _browser.capturePreview();
+      final shot = _browser.preview(t.id);
+      final jpeg =
+          shot != null && shot.length > 3 && shot[0] == 0xFF && shot[1] == 0xD8;
+      log('look preview bytes=${shot?.length ?? 0} jpeg=$jpeg');
+      final normalSecure = await Auth.isSecure();
+      await _browser.newTab(
+        private: true,
+        url: 'https://example.com/?bacchus_look_private=1',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      final privateSecure = await Auth.isSecure();
+      final p = _browser.active;
+      if (p != null && p.private) await _browser.closeTab(p.id);
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      final afterSecure = await Auth.isSecure();
+      log(
+        'look secure normal=$normalSecure private=$privateSecure '
+        'after=$afterSecure',
+      );
+    } on Object catch (e) {
+      log('look error $e');
     }
   }
 
@@ -1806,6 +1855,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
   /// The tab whose address the bar shows, to notice tab switches.
   int? _addressTab;
 
+  void _onBackgrounds() {
+    if (mounted) setState(() {});
+  }
+
   void _onBrowserChanged() {
     final shown = displayUrl(_browser.url, query: _browser.active?.query);
     final id = _browser.active?.id;
@@ -1826,6 +1879,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
       _address.text = shown;
     }
     if (_browser.tabs.isEmpty) _ensureTab();
+    // A private tab in front is kept out of screenshots and the recent
+    // apps preview.
+    Auth.setSecure(_browser.active?.private ?? false, reason: 'private');
     _blocked.removeWhere((id, _) => _browser.tab(id) == null);
     if (!_browser.tabs.any((t) => t.private)) {
       _downloads.discardPrivate();
@@ -2490,6 +2546,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
             onTranslation: () =>
                 _push(TranslationSettingsScreen(browser: _browser)),
             askOverlay: _browser.askOverlay,
+            backgrounds: _backgrounds,
           ),
         );
       case _Menu.selfTest:
@@ -2517,18 +2574,32 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
   }
 
-  void _showTabs() {
-    showModalBottomSheet<void>(
+  Future<void> _showTabs() async {
+    // The tab in front gets a fresh preview for the cards.
+    if (_settings.tabView == 'cards') await _browser.capturePreview();
+    if (!mounted) return;
+    final brightness = Theme.of(context).brightness;
+    await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) =>
-          TabsSheet(browser: _browser, onNewTab: _newTab, session: _session),
+      builder: (_) => TabsSheet(
+        browser: _browser,
+        onNewTab: _newTab,
+        session: _session,
+        cards: _settings.tabView == 'cards',
+        privateLook: ThemeData(
+          colorSchemeSeed: Color(_settings.privateAccent),
+          brightness: brightness,
+        ),
+      ),
     );
   }
 
   @override
   void dispose() {
+    _backgrounds.removeListener(_onBackgrounds);
+    _backgrounds.dispose();
     WidgetsBinding.instance.removeObserver(_lifecycle);
     _session.flush();
     _session.dispose();
@@ -2587,164 +2658,199 @@ class _BrowserScreenState extends State<BrowserScreen> {
       translated: _browser.active?.translated ?? false,
       onTranslate: _showTranslate,
     );
+    // A private tab colours the status bar too: the scaffold shows through
+    // above the safe area.
+    final privateLook = private
+        ? privateThemeFor(_settings.privateAccent)
+        : null;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final overlay = private
+        ? SystemUiOverlayStyle.light.copyWith(
+            statusBarColor: privateBarColor(privateLook!),
+            statusBarIconBrightness: Brightness.light,
+            statusBarBrightness: Brightness.dark,
+          )
+        : (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+              .copyWith(statusBarColor: Colors.transparent);
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _onSystemBack();
       },
-      child: Scaffold(
-        body: SafeArea(
-          child: Column(
-            children: [
-              if (private)
-                Theme(
-                  data: privateTheme,
-                  child: Builder(
-                    builder: (c) => ColoredBox(
-                      color: Theme.of(c).colorScheme.surface,
-                      child: toolbar,
-                    ),
-                  ),
-                )
-              else
-                toolbar,
-              if (_browser.loading)
-                LinearProgressIndicator(
-                  value: _browser.progress / 100,
-                  minHeight: 2,
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: overlay,
+        child: _scaffold(
+          context,
+          private,
+          privateLook,
+          toolbar,
+          pending,
+          blocked,
+        ),
+      ),
+    );
+  }
+
+  Widget _scaffold(
+    BuildContext context,
+    bool private,
+    ThemeData? privateLook,
+    Widget toolbar,
+    PopupRequest? pending,
+    ({String url, Verdict verdict})? blocked,
+  ) {
+    return Scaffold(
+      backgroundColor: private ? privateBarColor(privateLook!) : null,
+      body: SafeArea(
+        child: Column(
+          children: [
+            if (private)
+              Theme(
+                data: privateLook!,
+                child: ColoredBox(
+                  color: privateBarColor(privateLook),
+                  child: toolbar,
                 ),
-              if (_finding)
-                _FindBar(
-                  controller: _findText,
-                  focus: _findFocus,
-                  result: _found,
-                  onChanged: (_) => _find(),
-                  onNext: () => _find(),
-                  onPrevious: () => _find(backwards: true),
-                  onClose: _closeFind,
-                ),
-              if (_zooming && _browser.url.startsWith('http'))
-                _ZoomBar(
-                  percent: _zoomNow,
-                  saved: !(_browser.active?.private ?? false),
-                  onIn: () => _zoomStep(zoomIn: true),
-                  onOut: () => _zoomStep(zoomIn: false),
-                  onReset: () => _zoomTo(100),
-                  onClose: () => setState(() => _zooming = false),
-                ),
-              Expanded(
-                child: Stack(
-                  children: [
-                    const Positioned.fill(child: _GeckoView()),
-                    if (_browser.active case final t?
-                        when t.blank && !t.loading && blocked == null)
-                      Positioned.fill(
-                        child: NewTabPage(
-                          key: ValueKey('ntp-${t.id}'),
-                          store: _store,
-                          private: t.private,
-                          blocked: _blockedToday,
-                          searchHint:
-                              'Search ${_settings.searchEngine.label} or type an address',
-                          onSearch: () {
-                            _addressFocus.requestFocus();
-                            _address.selection = TextSelection(
-                              baseOffset: 0,
-                              extentOffset: _address.text.length,
-                            );
-                          },
-                          onOpen: (url) => _browser.load(url),
-                        ),
-                      ),
-                    if (blocked != null)
-                      Positioned.fill(
-                        child: _SafetyWarning(
-                          url: blocked.url,
-                          verdict: blocked.verdict,
-                          onBack: () => setState(
-                            () => _blocked.remove(_browser.active?.id),
-                          ),
-                          onContinue: () {
-                            final host = Uri.tryParse(blocked.url)?.host ?? '';
-                            _safety.allowHost(host);
-                            setState(
-                              () => _blocked.remove(_browser.active?.id),
-                            );
-                            _browser.load(blocked.url);
-                          },
-                        ),
-                      ),
-                    if (_suggest.active)
-                      Positioned(
-                        top: 0,
-                        left: 0,
-                        right: 0,
-                        child: SuggestionList(
-                          suggest: _suggest,
-                          searchLabel: 'Search ${_settings.searchEngine.label}',
-                          onOpen: _openSuggestion,
-                          onSearch: (q) {
-                            _addressFocus.unfocus();
-                            _search(q);
-                          },
-                        ),
-                      ),
-                    if (_pull > 0)
-                      Positioned(
-                        top: 8 + 40 * _pull.clamp(0.0, 1.0),
-                        left: 0,
-                        right: 0,
-                        child: IgnorePointer(
-                          child: Center(child: _PullIndicator(progress: _pull)),
-                        ),
-                      ),
-                    if (_settings.audioFloating != 'off' && _browser.anyPlaying)
-                      // Only the bubble itself takes touches; the page
-                      // around it gets them as usual.
-                      Positioned.fill(child: MixerBubble(onTap: _showMixer)),
-                    if (pending != null)
-                      Positioned(
-                        top: 8,
-                        right: 8,
-                        child: PopupChip(
-                          openerHost:
-                              Uri.tryParse(pending.opener)?.host ??
-                              pending.opener,
-                          targetHost: Uri.tryParse(pending.target)?.host ?? '',
-                          count: _pendingCount,
-                          onChoice: _choose,
-                        ),
-                      ),
-                  ],
-                ),
+              )
+            else
+              toolbar,
+            if (_browser.loading)
+              LinearProgressIndicator(
+                value: _browser.progress / 100,
+                minHeight: 2,
               ),
-              if (_showKeyboard)
-                RustKeyboard(
-                  core: NativeCore.load(),
-                  onInsert: (t) => _addressFocus.hasFocus
-                      ? editController(_address, insert: t)
-                      : _browser.kbCommit(t),
-                  onDelete: () => _addressFocus.hasFocus
-                      ? editController(_address, delete: true)
-                      : _browser.kbDelete(),
-                  onSubmit: () {
-                    if (_addressFocus.hasFocus) {
-                      _submit(_address.text);
-                    } else {
-                      _browser.kbEnter();
-                    }
-                  },
-                  onHide: () {
-                    if (_addressFocus.hasFocus) {
-                      _addressFocus.unfocus();
-                    } else {
-                      _browser.hidePageKeyboard();
-                    }
-                    setState(() {});
-                  },
-                ),
-            ],
-          ),
+            if (_finding)
+              _FindBar(
+                controller: _findText,
+                focus: _findFocus,
+                result: _found,
+                onChanged: (_) => _find(),
+                onNext: () => _find(),
+                onPrevious: () => _find(backwards: true),
+                onClose: _closeFind,
+              ),
+            if (_zooming && _browser.url.startsWith('http'))
+              _ZoomBar(
+                percent: _zoomNow,
+                saved: !(_browser.active?.private ?? false),
+                onIn: () => _zoomStep(zoomIn: true),
+                onOut: () => _zoomStep(zoomIn: false),
+                onReset: () => _zoomTo(100),
+                onClose: () => setState(() => _zooming = false),
+              ),
+            Expanded(
+              child: Stack(
+                children: [
+                  const Positioned.fill(child: _GeckoView()),
+                  if (_browser.active case final t?
+                      when t.blank && !t.loading && blocked == null)
+                    Positioned.fill(
+                      child: NewTabPage(
+                        key: ValueKey('ntp-${t.id}'),
+                        backgroundPath: _backgrounds.forTab(private: t.private),
+                        backgroundVersion: _settings.backgroundVersion,
+                        dim: _settings.backgroundDim,
+                        store: _store,
+                        private: t.private,
+                        blocked: _blockedToday,
+                        searchHint:
+                            'Search ${_settings.searchEngine.label} or type an address',
+                        onSearch: () {
+                          _addressFocus.requestFocus();
+                          _address.selection = TextSelection(
+                            baseOffset: 0,
+                            extentOffset: _address.text.length,
+                          );
+                        },
+                        onOpen: (url) => _browser.load(url),
+                      ),
+                    ),
+                  if (blocked != null)
+                    Positioned.fill(
+                      child: _SafetyWarning(
+                        url: blocked.url,
+                        verdict: blocked.verdict,
+                        onBack: () => setState(
+                          () => _blocked.remove(_browser.active?.id),
+                        ),
+                        onContinue: () {
+                          final host = Uri.tryParse(blocked.url)?.host ?? '';
+                          _safety.allowHost(host);
+                          setState(() => _blocked.remove(_browser.active?.id));
+                          _browser.load(blocked.url);
+                        },
+                      ),
+                    ),
+                  if (_suggest.active)
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: SuggestionList(
+                        suggest: _suggest,
+                        searchLabel: 'Search ${_settings.searchEngine.label}',
+                        onOpen: _openSuggestion,
+                        onSearch: (q) {
+                          _addressFocus.unfocus();
+                          _search(q);
+                        },
+                      ),
+                    ),
+                  if (_pull > 0)
+                    Positioned(
+                      top: 8 + 40 * _pull.clamp(0.0, 1.0),
+                      left: 0,
+                      right: 0,
+                      child: IgnorePointer(
+                        child: Center(child: _PullIndicator(progress: _pull)),
+                      ),
+                    ),
+                  if (_settings.audioFloating != 'off' && _browser.anyPlaying)
+                    // Only the bubble itself takes touches; the page
+                    // around it gets them as usual.
+                    Positioned.fill(child: MixerBubble(onTap: _showMixer)),
+                  if (pending != null)
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: PopupChip(
+                        openerHost:
+                            Uri.tryParse(pending.opener)?.host ??
+                            pending.opener,
+                        targetHost: Uri.tryParse(pending.target)?.host ?? '',
+                        count: _pendingCount,
+                        onChoice: _choose,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (_showKeyboard)
+              RustKeyboard(
+                core: NativeCore.load(),
+                onInsert: (t) => _addressFocus.hasFocus
+                    ? editController(_address, insert: t)
+                    : _browser.kbCommit(t),
+                onDelete: () => _addressFocus.hasFocus
+                    ? editController(_address, delete: true)
+                    : _browser.kbDelete(),
+                onSubmit: () {
+                  if (_addressFocus.hasFocus) {
+                    _submit(_address.text);
+                  } else {
+                    _browser.kbEnter();
+                  }
+                },
+                onHide: () {
+                  if (_addressFocus.hasFocus) {
+                    _addressFocus.unfocus();
+                  } else {
+                    _browser.hidePageKeyboard();
+                  }
+                  setState(() {});
+                },
+              ),
+          ],
         ),
       ),
     );
@@ -2914,9 +3020,7 @@ class _Toolbar extends StatelessWidget {
                     isLabelVisible: blockedCount > 0,
                     label: Text(blockedCount > 999 ? '999+' : '$blockedCount'),
                     child: Icon(
-                      private
-                          ? Icons.visibility_off_outlined
-                          : Icons.shield_outlined,
+                      private ? Icons.masks_outlined : Icons.shield_outlined,
                       size: 20,
                     ),
                   ),
@@ -2968,11 +3072,7 @@ class _Toolbar extends StatelessWidget {
               ),
               const PopupMenuDivider(),
               item(_Menu.newTab, Icons.add, 'New tab'),
-              item(
-                _Menu.newPrivate,
-                Icons.visibility_off_outlined,
-                'New private tab',
-              ),
+              item(_Menu.newPrivate, Icons.masks_outlined, 'New private tab'),
               const PopupMenuDivider(),
               item(
                 _Menu.bookmark,

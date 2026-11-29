@@ -204,6 +204,28 @@ class BrowserController extends ChangeNotifier {
   /// Download events (onDownloadStart/Progress/Done/Failed) with their data.
   void Function(String event, Map<String, dynamic> data)? onDownload;
 
+  /// Small screenshots of tabs for the card view, in memory only (never
+  /// saved, private tabs included), each taken when its tab was last shown.
+  final Map<int, Uint8List> _previews = {};
+  Uint8List? preview(int id) => _previews[id];
+
+  /// Takes a preview of the tab shown now. Blank pages and failures keep
+  /// the old one.
+  Future<void> capturePreview() async {
+    final t = active;
+    if (t == null || t.blank) return;
+    try {
+      final bytes = await _channel
+          .invokeMethod<Uint8List>('tabPreview', {'tab': t.id})
+          .timeout(const Duration(seconds: 2));
+      if (bytes != null && bytes.isNotEmpty && _tabs.containsKey(t.id)) {
+        _previews[t.id] = bytes;
+      }
+    } on Object {
+      // No preview; the card shows the site instead.
+    }
+  }
+
   /// Opens a tab. With [state] (a saved session state, normal tabs only)
   /// the tab gets its old back/forward history back; it is only loaded once
   /// it is first selected.
@@ -214,6 +236,7 @@ class BrowserController extends ChangeNotifier {
     String? state,
     String? title,
   }) async {
+    if (select) await capturePreview();
     final desktop = url != null && url.startsWith('http')
         ? desktopFor?.call(url, private) ?? false
         : false;
@@ -239,6 +262,7 @@ class BrowserController extends ChangeNotifier {
     if (t != null) onTabClosed?.call(t);
     await _channel.invokeMethod('closeTab', {'tab': id});
     final closed = _tabs.remove(id);
+    _previews.remove(id);
     if (_activeId == id) {
       // Prefer another tab of the same kind, else any tab.
       final same = _tabs.values.where((t) => t.private == closed?.private);
@@ -252,6 +276,7 @@ class BrowserController extends ChangeNotifier {
   }
 
   Future<void> selectTab(int id) async {
+    if (id != _activeId) await capturePreview();
     await _channel.invokeMethod('selectTab', {'tab': id});
     _activeId = id;
     notifyListeners();
@@ -483,6 +508,7 @@ class BrowserController extends ChangeNotifier {
   Future<void> burn() async {
     await _channel.invokeMethod('burn');
     _tabs.clear();
+    _previews.clear();
     _activeId = null;
     notifyListeners();
   }

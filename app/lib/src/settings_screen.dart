@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_lock.dart';
 import 'app_settings.dart';
+import 'look.dart';
+import 'look_settings.dart';
 import 'lock_screen.dart';
 import 'popup_policy.dart';
 import 'safety.dart';
@@ -32,7 +34,11 @@ class SettingsScreen extends StatelessWidget {
     this.canDrawOverlays,
     this.askOverlay,
     this.onTranslation,
+    this.backgrounds,
   });
+
+  /// The new tab page pictures (Appearance).
+  final Backgrounds? backgrounds;
 
   /// "Display over other apps" is allowed (floating button Everywhere).
   final Future<bool> Function()? canDrawOverlays;
@@ -283,6 +289,30 @@ class SettingsScreen extends StatelessWidget {
                 onChanged: (v) => s.inlineComplete = v,
               ),
               section('Tabs'),
+              ListTile(
+                leading: const Icon(Icons.grid_view_outlined),
+                title: const Text('Tab view'),
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Cards show a small picture of each page, kept in memory '
+                      'only and never saved.',
+                    ),
+                    const SizedBox(height: 8),
+                    SegmentedButton<String>(
+                      showSelectedIcon: false,
+                      segments: [
+                        for (final MapEntry(:key, :value)
+                            in AppSettings.tabViews.entries)
+                          ButtonSegment(value: key, label: Text(value)),
+                      ],
+                      selected: {s.tabView},
+                      onSelectionChanged: (v) => s.tabView = v.first,
+                    ),
+                  ],
+                ),
+              ),
               SwitchListTile(
                 secondary: const Icon(Icons.dashboard_outlined),
                 title: const Text('New tabs open on the Bacchus page'),
@@ -399,6 +429,7 @@ class SettingsScreen extends StatelessWidget {
                 },
               ),
               section('Appearance'),
+              LookSettings(settings: s, backgrounds: backgrounds),
               SwitchListTile(
                 secondary: const Icon(Icons.dark_mode_outlined),
                 title: const Text('Dark mode for sites'),

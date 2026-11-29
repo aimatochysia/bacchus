@@ -102,7 +102,7 @@ if [ "$ok" = 1 ]; then
     # tone starts muted; a tap after BACCHUS_MEDIA_READY turns its sound on),
     # before BACCHUS_TABS_END.
     tapped=0
-    for i in $(seq 1 130); do
+    for i in $(seq 1 150); do
       if timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_TABS_END"; then break; fi
       if [ "$tapped" = 0 ] && timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_MEDIA_READY"; then
         size=$(timeout 20 adb shell wm size | sed -n 's/.*: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -n 1)
@@ -194,6 +194,14 @@ if [ "$ok" = 1 ]; then
       if ! grep -qE "^translate models left 0" smoke/tabs.txt; then
         ok=0; echo "::error::translation: downloaded languages were not deleted"
       fi
+    fi
+    # Tab card previews and the private look.
+    grep -E "^look " smoke/tabs.txt || true
+    if ! grep -qE "^look preview bytes=[0-9]{4,} jpeg=true" smoke/tabs.txt; then
+      ok=0; echo "::error::tab cards: no preview of the page was taken"
+    fi
+    if ! grep -qx "look secure normal=false private=true after=false" smoke/tabs.txt; then
+      ok=0; echo "::error::private look: a private tab in front must block screenshots, and only then"
     fi
     if ! grep -qE "^media paused .*playing=0" smoke/tabs.txt; then
       echo "::warning::audio mixer: pause did not reach the page (needs Gecko's media session, which the silent emulator may not start)"

@@ -123,6 +123,77 @@ class AppSettings extends ChangeNotifier {
   bool get translateOffer => _bool('translate_offer', true);
   set translateOffer(bool v) => _set('translate_offer', '$v');
 
+  // ---- look ----
+
+  static const themeModes = {
+    'system': 'Follow system',
+    'light': 'Light',
+    'dark': 'Dark',
+  };
+
+  /// Light, dark or the phone's setting, for Bacchus's own screens.
+  String get themeMode => _choice('theme_mode', themeModes, 'system');
+  set themeMode(String v) => _set('theme_mode', v);
+
+  /// Accent colours to pick from (ARGB), with their names.
+  static const accents = <int, String>{
+    0xFF8E2BD6: 'Grape',
+    0xFF5B1A8C: 'Deep purple',
+    0xFF1A73E8: 'Blue',
+    0xFF00897B: 'Teal',
+    0xFF2E7D32: 'Green',
+    0xFFF9A825: 'Amber',
+    0xFFE8710A: 'Orange',
+    0xFFC62828: 'Red',
+    0xFFD81B60: 'Pink',
+    0xFF546E7A: 'Slate',
+  };
+  static const defaultAccent = 0xFF8E2BD6;
+  static const defaultPrivateAccent = 0xFF5B1A8C;
+
+  int _accent(String key, int def) {
+    final v = int.tryParse(_get(key) ?? '');
+    return v != null && accents.containsKey(v) ? v : def;
+  }
+
+  /// Accent colour for normal tabs and Bacchus's screens.
+  int get accent => _accent('accent', defaultAccent);
+  set accent(int v) => _set('accent', '$v');
+
+  /// Accent colour while a private tab is shown (always on a dark look).
+  int get privateAccent => _accent('private_accent', defaultPrivateAccent);
+  set privateAccent(int v) => _set('private_accent', '$v');
+
+  static const tabViews = {'list': 'List', 'cards': 'Cards'};
+
+  /// The tabs screen as a list, or as cards with page previews.
+  String get tabView => _choice('tab_view', tabViews, 'list');
+  set tabView(String v) => _set('tab_view', v);
+
+  /// A picture from the gallery behind the new tab page, kept in app
+  /// storage (not the encrypted store; Burn leaves it). Changing it bumps
+  /// the version so the page reloads the file.
+  bool get background => _bool('background', false);
+  set background(bool v) => _set('background', '$v');
+  int get backgroundVersion => int.tryParse(_get('background_v') ?? '') ?? 0;
+  void backgroundChanged() => _set('background_v', '${backgroundVersion + 1}');
+
+  /// How much the picture is dimmed so text stays readable, 0 to 80 (%).
+  int get backgroundDim =>
+      (int.tryParse(_get('background_dim') ?? '') ?? 30).clamp(0, 80);
+  set backgroundDim(int v) => _set('background_dim', '${v.clamp(0, 80)}');
+
+  static const privateBackgrounds = {
+    'none': 'None',
+    'same': 'Same as normal tabs',
+    'own': 'Its own picture',
+  };
+
+  /// What private tabs show behind their new tab page.
+  String get privateBackground =>
+      _choice('private_background', privateBackgrounds, 'none');
+  set privateBackground(String v) => _set('private_background', v);
+
   // ---- reader view ----
 
   static const readerFonts = {'sans': 'Sans serif', 'serif': 'Serif'};

@@ -173,7 +173,7 @@ class _VaultScreenState extends State<VaultScreen> {
   @override
   void initState() {
     super.initState();
-    Auth.setSecure(true);
+    Auth.setSecure(true, reason: 'vault');
     v.refresh();
     if (v.exists && !v.unlocked) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _unlock());
@@ -182,7 +182,7 @@ class _VaultScreenState extends State<VaultScreen> {
 
   @override
   void dispose() {
-    Auth.setSecure(false);
+    Auth.setSecure(false, reason: 'vault');
     super.dispose();
   }
 

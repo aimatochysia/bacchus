@@ -758,6 +758,23 @@ class BrowserChannel(
         }
     }
 
+    /** Scales a capture to 360 px wide (keeping its top part, the size of a
+     *  card) and compresses it. */
+    private fun previewJpeg(bmp: android.graphics.Bitmap): ByteArray {
+        val w = 360
+        val scale = w.toFloat() / bmp.width
+        val fullH = (bmp.height * scale).toInt().coerceAtLeast(1)
+        val h = minOf(fullH, (w * 1.4f).toInt())
+        val out = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.RGB_565)
+        val c = android.graphics.Canvas(out)
+        c.scale(scale, scale)
+        c.drawBitmap(bmp, 0f, 0f, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+        val buf = java.io.ByteArrayOutputStream()
+        out.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, buf)
+        out.recycle()
+        return buf.toByteArray()
+    }
+
     private fun emit(tab: Tab, method: String, arg: Any?) {
         channel.invokeMethod(method, mapOf("tab" to tab.id, "value" to arg))
     }
@@ -789,6 +806,32 @@ class BrowserChannel(
                     refreshNotification()
                 }
                 result.success(tab != null)
+            }
+            // A small JPEG of the tab on screen, for the tab cards. Only the
+            // tab being shown can be captured; kept in memory by Flutter.
+            "tabPreview" -> {
+                val tab = target(call)
+                val v = view
+                if (tab == null || v == null || v.session !== tab.session || v.width <= 0 || v.height <= 0) {
+                    return result.success(null)
+                }
+                try {
+                    v.capturePixels().accept({ bmp ->
+                        if (bmp == null) return@accept result.success(null)
+                        Thread {
+                            val bytes = try {
+                                previewJpeg(bmp)
+                            } catch (e: Exception) {
+                                null
+                            } finally {
+                                bmp.recycle()
+                            }
+                            android.os.Handler(android.os.Looper.getMainLooper()).post { result.success(bytes) }
+                        }.start()
+                    }, { _ -> result.success(null) })
+                } catch (e: Exception) {
+                    result.success(null)
+                }
             }
             "selectTab" -> {
                 val id = call.argument<Int>("tab")

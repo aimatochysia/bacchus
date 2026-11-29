@@ -19,6 +19,7 @@ class MainActivity : FlutterFragmentActivity() {
     /** What to write once the user picked a place: a String or a File. */
     private var pendingSave: Pair<Any, MethodChannel.Result>? = null
     private var pendingOpen: MethodChannel.Result? = null
+    private var pendingImage: Pair<String, MethodChannel.Result>? = null
     /** Burn when leaving: the exit service runs while Bacchus is in front. */
     private var burnOnExit = false
 
@@ -279,6 +280,30 @@ class MainActivity : FlutterFragmentActivity() {
                         @Suppress("DEPRECATION")
                         startActivityForResult(intent, REQUEST_SAVE)
                     }
+                    // New tab page picture: the system photo picker (no
+                    // storage permission), copied scaled down into app storage.
+                    "pickBackground" -> {
+                        val slot = backgroundSlot(call.argument<String>("slot"))
+                            ?: return@setMethodCallHandler result.error("bad_slot", null, null)
+                        pendingImage?.second?.success(null)
+                        pendingImage = slot to result
+                        val intent = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                            Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).setType("image/*")
+                        } else {
+                            Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
+                        }
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, REQUEST_IMAGE)
+                    }
+                    "backgroundPath" -> {
+                        val slot = backgroundSlot(call.argument<String>("slot"))
+                        val f = slot?.let { backgroundFile(it) }
+                        result.success(f?.takeIf { it.isFile }?.absolutePath)
+                    }
+                    "removeBackground" -> {
+                        val slot = backgroundSlot(call.argument<String>("slot"))
+                        result.success(slot?.let { backgroundFile(it).delete() } ?: false)
+                    }
                     "openText" -> {
                         pendingOpen?.error("superseded", "another open started", null)
                         pendingOpen = result
@@ -321,6 +346,21 @@ class MainActivity : FlutterFragmentActivity() {
                     temp?.delete()
                 }
             }
+            REQUEST_IMAGE -> {
+                val (slot, result) = pendingImage ?: return
+                pendingImage = null
+                if (uri == null) return result.success(null)
+                Thread {
+                    val path = try {
+                        saveBackground(uri, backgroundFile(slot))
+                    } catch (e: Exception) {
+                        null
+                    }
+                    runOnUiThread {
+                        if (path == null) result.error("image", "could not read the picture", null) else result.success(path)
+                    }
+                }.start()
+            }
             REQUEST_OPEN -> {
                 val result = pendingOpen ?: return
                 pendingOpen = null
@@ -345,6 +385,48 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    private fun backgroundSlot(v: String?): String? = v?.takeIf { it == "normal" || it == "private" }
+
+    private fun backgroundFile(slot: String): java.io.File =
+        java.io.File(java.io.File(filesDir, "backgrounds").apply { mkdirs() }, "$slot.jpg")
+
+    /** Decodes the picked picture at most [MAX_BACKGROUND] px on its long
+     *  side (turned upright on Android 9+) and saves it as a JPEG. */
+    private fun saveBackground(uri: android.net.Uri, dest: java.io.File): String? {
+        val bmp: android.graphics.Bitmap = if (android.os.Build.VERSION.SDK_INT >= 28) {
+            val src = android.graphics.ImageDecoder.createSource(contentResolver, uri)
+            android.graphics.ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
+                val w = info.size.width
+                val h = info.size.height
+                val long = maxOf(w, h)
+                if (long > MAX_BACKGROUND) {
+                    val f = MAX_BACKGROUND.toFloat() / long
+                    decoder.setTargetSize((w * f).toInt().coerceAtLeast(1), (h * f).toInt().coerceAtLeast(1))
+                }
+                decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+            }
+        } else {
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= MAX_BACKGROUND) sample *= 2
+            val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+            contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, opts) }
+                ?: return null
+        }
+        val tmp = java.io.File(dest.parentFile, dest.name + ".tmp")
+        try {
+            tmp.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, it) }
+        } finally {
+            bmp.recycle()
+        }
+        if (!tmp.renameTo(dest)) {
+            tmp.delete()
+            return null
+        }
+        return dest.absolutePath
+    }
+
     override fun onDestroy() {
         browser?.close()
         browser = null
@@ -356,6 +438,8 @@ class MainActivity : FlutterFragmentActivity() {
         private const val REQUEST_SAVE = 4201
         private const val REQUEST_OPEN = 4202
         private const val REQUEST_NOTIFY = 4203
+        private const val REQUEST_IMAGE = 4204
+        private const val MAX_BACKGROUND = 2560
         private const val MAX_OPEN_BYTES = 20 * 1024 * 1024
         private const val PAGE_PDF_DIR = "pagepdf"
     }

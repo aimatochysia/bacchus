@@ -38,10 +38,32 @@ class Auth {
 
   static Future<void> forgetVaultKey() => _ch.invokeMethod('forgetVaultKey');
 
-  /// Blocks screenshots and the recents preview while secrets are shown.
-  static Future<void> setSecure(bool on) async {
+  /// Whether screenshots are blocked now (smoke test).
+  static Future<bool> isSecure() async {
     try {
-      await _ch.invokeMethod('setSecure', {'on': on});
+      return await _ch.invokeMethod<bool>('isSecure') ?? false;
+    } on Object {
+      return false;
+    }
+  }
+
+  /// Why screenshots are blocked now (lock screen, vault, private tab).
+  static final Set<String> _secureFor = {};
+
+  /// Blocks screenshots and the recents preview while secrets are shown or
+  /// a private tab is in front. Each [reason] turns it on or off for
+  /// itself; the window stays secure while any reason holds.
+  static Future<void> setSecure(bool on, {String reason = 'secret'}) async {
+    final before = _secureFor.isNotEmpty;
+    if (on) {
+      _secureFor.add(reason);
+    } else {
+      _secureFor.remove(reason);
+    }
+    final now = _secureFor.isNotEmpty;
+    if (now == before) return;
+    try {
+      await _ch.invokeMethod('setSecure', {'on': now});
     } on Object {
       // Not on Android.
     }
