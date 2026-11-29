@@ -34,6 +34,21 @@ class TabState {
   /// Requests Shields blocked on the current page.
   int blocked = 0;
 
+  // ---- sound (audio mixer) ----
+
+  /// The page has a media session Gecko can control (it played sound).
+  bool mediaActive = false;
+
+  /// Sound is playing now.
+  bool playing = false;
+
+  /// What the page says is playing (often the page title).
+  String mediaTitle = '';
+
+  /// Mixer volume in percent and mute, for this tab only (never saved).
+  int volume = 100;
+  bool muted = false;
+
   /// Search query sent with the next Startpage load (POST search), so the
   /// history entry can show it even though the URL doesn't.
   String? pendingQuery;
@@ -136,6 +151,12 @@ class BrowserController extends ChangeNotifier {
 
   /// Long-press or right-click on a link, image or media in a page.
   void Function(TabState tab, ContextTarget target)? onContextMenu;
+
+  /// A tab started or stopped playing sound, or its mixer volume changed.
+  void Function(TabState tab)? onMedia;
+
+  /// What media.js in a tab's frame reported (count, volumes; for checks).
+  void Function(TabState tab, Map<String, dynamic> report)? onMediaReport;
 
   /// Download events (onDownloadStart/Progress/Done/Failed) with their data.
   void Function(String event, Map<String, dynamic> data)? onDownload;
@@ -241,6 +262,75 @@ class BrowserController extends ChangeNotifier {
   /// Pull to reload distance in dp; 0 turns it off.
   Future<void> setPullDistance(int dp) =>
       _channel.invokeMethod('setPullDistance', {'dp': dp});
+
+  // ---- audio mixer ----
+
+  /// Tabs with sound the mixer can control, playing ones first.
+  List<TabState> get soundTabs {
+    final list = _tabs.values.where((t) => t.mediaActive).toList();
+    list.sort((a, b) => (b.playing ? 1 : 0) - (a.playing ? 1 : 0));
+    return list;
+  }
+
+  bool get anyPlaying => _tabs.values.any((t) => t.playing);
+
+  /// Mixer volume for [tab], 0 to 100.
+  Future<void> setVolume(int tab, int volume) async {
+    final v = volume.clamp(0, 100);
+    _tabs[tab]?.volume = v;
+    notifyListeners();
+    await _channel.invokeMethod('mediaVolume', {'tab': tab, 'volume': v});
+  }
+
+  Future<void> setMuted(int tab, bool muted) async {
+    _tabs[tab]?.muted = muted;
+    notifyListeners();
+    await _channel.invokeMethod('mediaMute', {'tab': tab, 'muted': muted});
+  }
+
+  /// 'play', 'pause' or 'stop' for [tab]'s media.
+  Future<void> mediaControl(int tab, String action) =>
+      _channel.invokeMethod('mediaControl', {'tab': tab, 'action': action});
+
+  /// Pauses every tab (leaving Bacchus with background playback off).
+  Future<void> pauseAllMedia() => _channel.invokeMethod('mediaPauseAll');
+
+  Future<void> mediaConfig({
+    required bool multiple,
+    required bool background,
+    required String floating,
+  }) => _channel.invokeMethod('mediaConfig', {
+    'multiple': multiple,
+    'background': background,
+    'floating': floating,
+  });
+
+  /// Asks [tab]'s media frames to report ([onMediaReport]); returns how many
+  /// frames are connected.
+  Future<int> mediaReport(int tab) async =>
+      await _channel.invokeMethod<int>('mediaReport', {'tab': tab}) ?? 0;
+
+  /// What the media notification shows for a tab (title, text, lockScreen).
+  Future<Map<String, String>> mediaNotice({
+    required bool private,
+    required String title,
+    required String site,
+  }) async {
+    final m = await _channel.invokeMethod<Map>('mediaNotice', {
+      'private': private,
+      'title': title,
+      'site': site,
+    });
+    return {for (final e in (m ?? const {}).entries) '${e.key}': '${e.value}'};
+  }
+
+  /// "Display over other apps" is allowed (for the floating button).
+  Future<bool> canDrawOverlays() async =>
+      await _channel.invokeMethod<bool>('canDrawOverlays') ?? false;
+
+  /// Opens Android's "Display over other apps" screen for Bacchus.
+  Future<bool> askOverlay() async =>
+      await _channel.invokeMethod<bool>('askOverlay') ?? false;
 
   Future<void> shieldsConfig({
     required bool enabled,
@@ -470,6 +560,17 @@ class BrowserController extends ChangeNotifier {
         if (more > 0) onBlockedMore?.call(t, more);
       case 'onTitle':
         t.title = value as String;
+      case 'onMedia':
+        final m = Map<String, dynamic>.from(value as Map);
+        t.mediaActive = m['active'] == true;
+        t.playing = m['playing'] == true;
+        t.mediaTitle = (m['title'] as String?) ?? '';
+        t.volume = (m['volume'] as int?) ?? t.volume;
+        t.muted = m['muted'] == true;
+        onMedia?.call(t);
+      case 'onMediaReport':
+        onMediaReport?.call(t, Map<String, dynamic>.from(value as Map));
+        return null;
       case 'onContextMenu':
         final m = Map<String, dynamic>.from(value as Map);
         onContextMenu?.call(t, ContextTarget.fromMap(m));

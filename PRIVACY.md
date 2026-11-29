@@ -28,6 +28,10 @@ Uninstalling the app deletes everything.
 Address-bar suggestions and inline completion come from your own history and bookmarks,
 ranked on the phone. Nothing you type is sent to a search engine until you press Enter.
 
+The sound notification shows what plays and the site's name. For a private tab it says only
+"Private tab", and the locked screen only ever says "Playing in Bacchus". The audio mixer's
+volume settings live in memory only and are gone when the tab closes.
+
 Copying a link or a page address (long-press menu, or the menu's "Copy clean address") takes out the same tracking tags that Bacchus removes before loading a page, like `utm_*`, `fbclid` and `gclid`, so a shared link doesn't carry them on.
 
 ## Connections Bacchus makes on its own
@@ -62,6 +66,9 @@ kept in your encrypted history on the phone; you can turn this off in Settings.
 |---|---|
 | Internet | To load web pages |
 | Biometric | Fingerprint unlock of the app and the vault |
+| Notifications (Android 13 and later) | The play/pause notification while a page plays sound. Asked the first time a page plays, never before. |
+| Foreground service (media playback) | Lets sound go on when you leave Bacchus or turn the screen off. Turn it off in Settings → Audio. |
+| Display over other apps | Only if you choose "Everywhere" for the floating mixer button in Settings → Audio, and only shown while a tab plays. Asked at that moment. |
 
 Bacchus does not ask for camera, microphone, location or storage permissions, so sites can't use them either.
 

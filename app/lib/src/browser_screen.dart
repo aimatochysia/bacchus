@@ -33,6 +33,7 @@ import 'self_test_sheet.dart';
 import 'settings_screen.dart';
 import 'shields.dart';
 import 'shields_sheet.dart';
+import 'mixer_sheet.dart';
 import 'site_prefs.dart';
 import 'tab_session.dart';
 import 'tabs_sheet.dart';
@@ -65,6 +66,7 @@ enum _Menu {
   viewSource,
   desktop,
   zoom,
+  mixer,
 }
 
 class BrowserScreen extends StatefulWidget {
@@ -236,7 +238,14 @@ class _BrowserScreenState extends State<BrowserScreen> {
     _browser.onContextMenu = _onContextMenu;
     _browser.desktopFor = (url, private) =>
         _prefs.desktopFor(url, private: private);
-    _shields.darkExtra = _prefs.extensionConfig;
+    _shields.darkExtra = () => {
+      ..._prefs.extensionConfig(),
+      // Dev builds: media.js may add its test tone for the emulator check.
+      if (kDevBuild) 'mediaTest': true,
+    };
+    _browser.onMedia = _onMedia;
+    _settings.addListener(_syncAudio);
+    _syncAudio();
     _prefs.addListener(_onPrefs);
     _settings.addListener(_syncPullDistance);
     _syncPullDistance();
@@ -251,6 +260,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
   late final _lifecycle = _Lifecycle(() {
     _session.flush();
     _blockedToday.flush();
+    // Background playback off: leaving Bacchus stops the sound.
+    if (!_settings.audioBackground && _browser.anyPlaying) {
+      _browser.pauseAllMedia().catchError((Object _) {});
+    }
   });
 
   late final AddressSuggest _suggest = AddressSuggest(
@@ -322,6 +335,47 @@ class _BrowserScreenState extends State<BrowserScreen> {
     final t = _browser.active;
     if (t == null || !t.url.startsWith('http')) return;
     _zoomTo(_prefs.step(t.url, private: t.private, zoomIn: zoomIn));
+  }
+
+  // ---- sound (audio mixer) ----
+
+  void _syncAudio() {
+    _browser
+        .mediaConfig(
+          multiple: _settings.audioMultiple,
+          background: _settings.audioBackground,
+          floating: _settings.audioFloating,
+        )
+        .catchError((Object _) {});
+  }
+
+  void _onMedia(TabState t) {
+    // Android 13+ shows the media notification only with permission: ask
+    // once, the first time a page plays sound.
+    if (t.playing &&
+        _settings.audioBackground &&
+        !_settings.notificationsAsked) {
+      _settings.notificationsAsked = true;
+      const MethodChannel('bacchus/app')
+          .invokeMethod<bool>('askNotifications')
+          .catchError((Object _) => false);
+    }
+  }
+
+  void _showMixer() {
+    if (!mounted) return;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheet) => MixerSheet(
+        browser: _browser,
+        onOpenTab: (t) {
+          Navigator.of(sheet).pop();
+          _browser.selectTab(t.id).catchError((Object _) {});
+        },
+      ),
+    );
   }
 
   /// How far the page is pulled down (1 or more: reloads on release).
@@ -449,7 +503,17 @@ class _BrowserScreenState extends State<BrowserScreen> {
           _zoomStep(zoomIn: false);
         case 'zoomReset':
           _zoomTo(100);
+        case 'mixer':
+          _showMixer();
         default:
+          // The media notification: show the tab that plays.
+          if (action.startsWith('select:')) {
+            final id = int.tryParse(action.substring(7));
+            if (id != null && _browser.tab(id) != null) {
+              await _browser.selectTab(id);
+            }
+            break;
+          }
           if (action.startsWith('tab')) {
             final n = int.tryParse(action.substring(3));
             final same = _sameKindTabs;
@@ -888,6 +952,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       log('back $back');
       await _keysCheck(log);
       await _sitePrefsCheck(log);
+      await _mediaCheck(log);
     } on Object catch (e) {
       log('error $e');
     } finally {
@@ -973,6 +1038,84 @@ class _BrowserScreenState extends State<BrowserScreen> {
       if (_desktopNow) await _toggleDesktop();
       if (mounted) setState(() => _zooming = false);
       log('desktop saved after reset ${_prefs.saved().length}');
+    }
+  }
+
+  /// Smoke test: the audio mixer on a quiet test tone (media.js adds it on
+  /// example.com in dev builds). tool/smoke.sh taps the page after
+  /// BACCHUS_MEDIA_READY, as sound only starts from a tap. The emulator has
+  /// no audio device, so Gecko's media session may never start: smoke.sh
+  /// treats that part as a warning, and checks the volume the page reports.
+  Future<void> _mediaCheck(void Function(String) log) async {
+    // The permission dialog would cover the page; not part of this check.
+    final asked = _settings.notificationsAsked;
+    _settings.notificationsAsked = true;
+    final reports = <Map<String, dynamic>>[];
+    _browser.onMediaReport = (t, r) {
+      if (r['top'] == true) reports.add(r);
+    };
+    TabState? tab;
+    try {
+      await _browser.load('https://example.com/?bacchus_media=1');
+      tab = _browser.active;
+      if (tab == null) {
+        log('media no tab');
+        return;
+      }
+      await Future<void>.delayed(const Duration(seconds: 4));
+      // ignore: avoid_print
+      print('BACCHUS_MEDIA_READY');
+      var ports = 0;
+      for (var i = 0; i < 40 && ports == 0; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        ports = await _browser.mediaReport(tab.id);
+      }
+      log('media ports $ports');
+      for (var i = 0; i < 10 && !tab.mediaActive; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+      log('media session active=${tab.mediaActive} playing=${tab.playing}');
+      if (ports == 0) return;
+      Future<Map<String, dynamic>?> report() async {
+        reports.clear();
+        await _browser.mediaReport(tab!.id);
+        for (var i = 0; i < 10 && reports.isEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+        }
+        return reports.isEmpty ? null : reports.last;
+      }
+
+      String line(Map<String, dynamic>? r) => r == null
+          ? 'no report'
+          : 'count=${r['count']} playing=${r['playing']} '
+                'mixer=${r['mixer']} volumes=${(r['volumes'] as List?)?.join(',')}';
+      log('media start ${line(await report())}');
+      await _browser.setVolume(tab.id, 30);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      log('media volume30 ${line(await report())}');
+      await _browser.setVolume(tab.id, 100);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      log('media volume100 ${line(await report())}');
+      await _browser.setMuted(tab.id, true);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      log('media muted ${tab.muted} ${line(await report())}');
+      await _browser.setMuted(tab.id, false);
+      await _browser.mediaControl(tab.id, 'pause');
+      await Future<void>.delayed(const Duration(seconds: 1));
+      log(
+        'media paused ${line(await report())} session_playing=${tab.playing}',
+      );
+    } on Object catch (e) {
+      log('media error $e');
+    } finally {
+      _browser.onMediaReport = null;
+      _settings.notificationsAsked = asked;
+      final t = tab;
+      if (t != null) {
+        await _browser.setVolume(t.id, 100).catchError((Object _) {});
+        await _browser.setMuted(t.id, false).catchError((Object _) {});
+      }
+      log('media done');
     }
   }
 
@@ -1878,6 +2021,36 @@ class _BrowserScreenState extends State<BrowserScreen> {
         info: true,
       ),
     );
+    try {
+      final n = await _browser.mediaNotice(
+        private: true,
+        title: 'Secret page title',
+        site: 'example.com',
+      );
+      final shown = n.values.join(' ');
+      final leaks = shown.contains('Secret') || shown.contains('example.com');
+      out.add(
+        SelfTestResult(
+          'Private tabs',
+          'media_private',
+          'Media notification hides what a private tab plays',
+          !leaks && n['title'] == 'Private tab'
+              ? TestStatus.pass
+              : TestStatus.fail,
+          'shows "${n['title']}", "${n['text']}"; locked: "${n['lockScreen']}"',
+        ),
+      );
+    } on Object catch (e) {
+      out.add(
+        SelfTestResult(
+          'Private tabs',
+          'media_private',
+          'Media notification hides what a private tab plays',
+          TestStatus.fail,
+          '$e',
+        ),
+      );
+    }
     final tabs = _browser.tabs;
     out.add(
       r(
@@ -2019,6 +2192,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
             onBlockingEngine: _setBlockingEngine,
             onBurnOnExitChanged: _syncBurnOnExit,
             sitePrefs: _prefs,
+            canDrawOverlays: _browser.canDrawOverlays,
+            askOverlay: _browser.askOverlay,
           ),
         );
       case _Menu.selfTest:
@@ -2037,6 +2212,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
         _toggleDesktop();
       case _Menu.zoom:
         setState(() => _zooming = true);
+      case _Menu.mixer:
+        _showMixer();
     }
   }
 
@@ -2058,6 +2235,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     _suggest.removeListener(_onSuggest);
     _suggest.dispose();
     _settings.removeListener(_syncPullDistance);
+    _settings.removeListener(_syncAudio);
     _prefs.removeListener(_onPrefs);
     _prefs.dispose();
     _findText.dispose();
@@ -2213,6 +2391,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
                           child: Center(child: _PullIndicator(progress: _pull)),
                         ),
                       ),
+                    if (_settings.audioFloating != 'off' && _browser.anyPlaying)
+                      // Only the bubble itself takes touches; the page
+                      // around it gets them as usual.
+                      Positioned.fill(child: MixerBubble(onTap: _showMixer)),
                     if (pending != null)
                       Positioned(
                         top: 8,
@@ -2442,6 +2624,7 @@ class _Toolbar extends StatelessWidget {
               item(_Menu.bookmarks, Icons.bookmarks_outlined, 'Bookmarks'),
               item(_Menu.history, Icons.history, 'History'),
               item(_Menu.downloads, Icons.download_outlined, 'Downloads'),
+              item(_Menu.mixer, Icons.graphic_eq, 'Sound'),
               const PopupMenuDivider(),
               item(_Menu.find, Icons.find_in_page_outlined, 'Find in page'),
               item(

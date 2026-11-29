@@ -8,6 +8,8 @@
 // The same config carries the page zoom per main domain, in percent:
 //   zoom: {domain: percent}, privateZoom: {domain: percent} (private tabs,
 //   never saved by the app).
+// Dev builds add mediaTest: true for the emulator's mixer check.
+// Tab volume (media.js) talks to the app directly, per tab, not through here.
 "use strict";
 let config = { enabled: false, brightness: 100, contrast: 100, sepia: 0, grayscale: 0, sites: {}, zoom: {}, privateZoom: {} };
 let port = null;
@@ -50,6 +52,8 @@ function settingsFor(url, incognito) {
   return {
     on,
     zoom: zoomFor(url, incognito),
+    // Dev builds only: media.js may add its test tone (see there).
+    mediaTest: !!config.mediaTest,
     theme: {
       brightness: config.brightness,
       contrast: config.contrast,

@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "Bacchus Dark Mode",
-  "version": "1.1.3",
-  "description": "Built-in dark mode for every site, using Dark Reader 4.9.135 (MIT).",
+  "version": "1.2.0",
+  "description": "Built-in dark mode for every site (Dark Reader 4.9.135, MIT), page zoom and tab volume.",
   "browser_specific_settings": {
     "gecko": {
       "id": "dark@bacchus.app"
@@ -12,6 +12,7 @@
     "<all_urls>",
     "tabs",
     "nativeMessaging",
+    "nativeMessagingFromContent",
     "geckoViewAddons"
   ],
   "background": {
@@ -26,6 +27,7 @@
         "<all_urls>"
       ],
       "js": [
+        "media.js",
         "probe.js",
         "darkreader.js",
         "content.js"

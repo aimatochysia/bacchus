@@ -2,6 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'app_lock.dart';
@@ -27,7 +29,15 @@ class SettingsScreen extends StatelessWidget {
     this.onBlockingEngine,
     this.onBurnOnExitChanged,
     this.sitePrefs,
+    this.canDrawOverlays,
+    this.askOverlay,
   });
+
+  /// "Display over other apps" is allowed (floating button Everywhere).
+  final Future<bool> Function()? canDrawOverlays;
+
+  /// Opens Android's screen to allow it.
+  final Future<bool> Function()? askOverlay;
 
   /// Zoom levels and desktop choices kept per site.
   final SitePrefs? sitePrefs;
@@ -50,6 +60,74 @@ class SettingsScreen extends StatelessWidget {
   final PopupPolicy popups;
   final Safety safety;
   final Future<void> Function() onUpdateLists;
+
+  /// "Everywhere" needs Android's "Display over other apps". Asked only
+  /// now; without it the button stays in Bacchus.
+  Future<void> _chooseEverywhere(BuildContext context) async {
+    final can = canDrawOverlays;
+    final ask = askOverlay;
+    if (can == null || ask == null) return;
+    bool allowed;
+    try {
+      allowed = await can();
+    } on Object {
+      allowed = false;
+    }
+    if (allowed) {
+      settings.audioFloating = 'everywhere';
+      return;
+    }
+    if (!context.mounted) return;
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Show the button over other apps?'),
+        content: const Text(
+          'Android asks you to allow "Display over other apps" for Bacchus. '
+          'It is used only for the mixer button, only while a tab plays. '
+          'You can take it back in Android settings at any time.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Open Android settings'),
+          ),
+        ],
+      ),
+    );
+    if (go != true) return;
+    final back = Completer<void>();
+    final listener = AppLifecycleListener(
+      onResume: () {
+        if (!back.isCompleted) back.complete();
+      },
+    );
+    try {
+      if (!await ask()) return;
+      await back.future.timeout(const Duration(minutes: 5));
+      allowed = await can();
+    } on Object {
+      allowed = false;
+    } finally {
+      listener.dispose();
+    }
+    if (allowed) {
+      settings.audioFloating = 'everywhere';
+    } else {
+      settings.audioFloating = 'app';
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Not allowed, so the button stays in Bacchus'),
+          ),
+        );
+      }
+    }
+  }
 
   Future<void> _pickEngine(BuildContext context) async {
     final picked = await showDialog<String>(
@@ -575,6 +653,53 @@ class SettingsScreen extends StatelessWidget {
                     ),
                   ),
                 ),
+              section('Audio'),
+              ListTile(
+                leading: const Icon(Icons.graphic_eq),
+                title: const Text('Floating mixer button'),
+                subtitle: Text(switch (s.audioFloating) {
+                  'off' => 'Off: the mixer is in the menu (Sound)',
+                  'everywhere' =>
+                    'Over Bacchus and over other apps while a tab plays',
+                  _ => 'Over Bacchus while a tab plays',
+                }),
+                trailing: DropdownButton<String>(
+                  value: s.audioFloating,
+                  items: [
+                    for (final MapEntry(:key, :value)
+                        in AppSettings.audioFloatingChoices.entries)
+                      DropdownMenuItem(value: key, child: Text(value)),
+                  ],
+                  onChanged: (v) {
+                    if (v == null) return;
+                    if (v == 'everywhere') {
+                      _chooseEverywhere(context);
+                    } else {
+                      s.audioFloating = v;
+                    }
+                  },
+                ),
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.headphones_outlined),
+                title: const Text('Keep playing in the background'),
+                subtitle: const Text(
+                  'Sound goes on when you leave Bacchus or turn the screen '
+                  'off, with play and pause in a notification. Private tabs '
+                  'show only "Private tab" there.',
+                ),
+                value: s.audioBackground,
+                onChanged: (v) => s.audioBackground = v,
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.queue_music_outlined),
+                title: const Text('Play in several tabs at once'),
+                subtitle: const Text(
+                  'Off: a tab that starts playing pauses the others.',
+                ),
+                value: s.audioMultiple,
+                onChanged: (v) => s.audioMultiple = v,
+              ),
               section('Popups'),
               ListTile(
                 leading: const Icon(Icons.web_asset_off_outlined),

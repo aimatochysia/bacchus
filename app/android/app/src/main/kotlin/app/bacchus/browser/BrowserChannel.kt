@@ -20,6 +20,9 @@ import org.mozilla.geckoview.GeckoSession.PromptDelegate.PromptResponse
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.GeckoWebExecutor
+import org.mozilla.geckoview.MediaSession
+import org.mozilla.geckoview.WebExtension
+import org.json.JSONObject
 import android.hardware.input.InputManager
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -65,6 +68,116 @@ class BrowserChannel(
 
         /** Loads as a desktop site (desktop user agent and viewport). */
         var desktop = false
+
+        // ---- sound (audio mixer) ----
+        /** The page's media session, once Gecko made one (it stays per tab). */
+        var media: MediaSession? = null
+        var mediaActive = false
+        var playing = false
+        var mediaTitle = ""
+
+        /** When this tab last started playing (the notification follows it). */
+        var playedAt = 0L
+
+        /** Mixer volume in percent, and mute; for this tab only, never saved. */
+        var volume = 100
+        var muted = false
+
+        /** media.js ports of this tab's frames that have media. */
+        val mediaPorts = mutableListOf<WebExtension.Port>()
+    }
+
+    /** Play/pause/stop from the media notification. */
+    private val hubControl: (Int, String) -> Unit = { id, action -> tabs[id]?.let { mediaControl(it, action) } }
+
+    // ---- audio mixer settings (from Flutter) ----
+    /** Several tabs may play at once; off: a tab that starts pauses the rest. */
+    private var mediaMultiple = false
+
+    /** Keep playing in the background, with the media notification. */
+    private var mediaBackground = true
+
+    private fun mediaState(tab: Tab): Map<String, Any?> = mapOf(
+        "active" to tab.mediaActive,
+        "playing" to tab.playing,
+        "title" to tab.mediaTitle,
+        "volume" to tab.volume,
+        "muted" to tab.muted,
+    )
+
+    private fun mediaChanged(tab: Tab) {
+        emit(tab, "onMedia", mediaState(tab))
+        refreshNotification()
+    }
+
+    /** The media notification follows the tab that played last. */
+    private fun refreshNotification() {
+        val pick = if (!mediaBackground) {
+            null
+        } else {
+            tabs.values.filter { it.mediaActive && it.playing }.maxByOrNull { it.playedAt }
+                ?: tabs.values.filter { it.mediaActive }.maxByOrNull { it.playedAt }
+        }
+        MediaHub.update(
+            appContext,
+            pick?.let {
+                val site = it.url?.let { u -> android.net.Uri.parse(u).host?.removePrefix("www.") } ?: ""
+                MediaHub.Now(it.id, it.private, it.mediaTitle, site, it.playing)
+            },
+        )
+    }
+
+    private fun mediaControl(tab: Tab, action: String) {
+        val m = tab.media ?: return
+        when (action) {
+            "play" -> m.play()
+            "pause" -> m.pause()
+            "stop" -> m.stop()
+        }
+    }
+
+    /** The share media.js plays at: the mixer volume, or 0 when muted (so
+     *  mute works even before Gecko made a media session for the tab). */
+    private fun volumeMessage(tab: Tab) =
+        JSONObject().put("type", "volume").put("volume", if (tab.muted) 0.0 else tab.volume / 100.0)
+
+    private fun sendVolume(tab: Tab) {
+        val msg = volumeMessage(tab)
+        tab.mediaPorts.toList().forEach { p ->
+            try {
+                p.postMessage(msg)
+            } catch (e: Exception) {
+                tab.mediaPorts.remove(p)
+            }
+        }
+    }
+
+    /** Ports from media.js in [tab]'s frames (see DarkMode.attach). */
+    private fun mediaDelegate(tab: Tab) = object : WebExtension.MessageDelegate {
+        override fun onConnect(port: WebExtension.Port) {
+            tab.mediaPorts.add(port)
+            port.setDelegate(object : WebExtension.PortDelegate {
+                override fun onPortMessage(message: Any, port: WebExtension.Port) {
+                    val m = message as? JSONObject ?: return
+                    if (m.optString("type") == "media") emit(tab, "onMediaReport", Shields.toKotlin(m))
+                }
+
+                override fun onDisconnect(port: WebExtension.Port) {
+                    tab.mediaPorts.remove(port)
+                }
+            })
+            if (tab.volume != 100 || tab.muted) {
+                try { port.postMessage(volumeMessage(tab)) } catch (_: Exception) {}
+            }
+        }
+    }
+
+    private fun forgetMedia(tab: Tab) {
+        tab.media = null
+        tab.mediaActive = false
+        tab.playing = false
+        tab.mediaPorts.clear()
+        dark.detach(tab.session)
     }
 
     /** Switches [tab] to the desktop or mobile site; true if it changed. */
@@ -140,6 +253,7 @@ class BrowserChannel(
         inputManager.registerInputDeviceListener(keyboardListener, android.os.Handler(android.os.Looper.getMainLooper()))
         shields.start()
         dark.start()
+        MediaHub.control = hubControl
         // Saved logins come from the vault in the Rust core, through Flutter.
         // Nothing is stored by Gecko itself.
         runtime.autocompleteStorageDelegate = object : Autocomplete.StorageDelegate {
@@ -216,6 +330,7 @@ class BrowserChannel(
         val tab = Tab(nextId++, private, session)
         wire(tab)
         shields.attach(session) { count -> emit(tab, "onBlocked", count) }
+        dark.attach(session, mediaDelegate(tab))
         if (open) session.open(runtime)
         tabs[tab.id] = tab
         return tab
@@ -347,6 +462,47 @@ class BrowserChannel(
                 return null
             }
         }
+        // Sound: which tabs play, for the mixer and the media notification.
+        s.mediaSessionDelegate = object : MediaSession.Delegate {
+            override fun onActivated(session: GeckoSession, mediaSession: MediaSession) {
+                tab.media = mediaSession
+                tab.mediaActive = true
+                if (tab.muted) mediaSession.muteAudio(true)
+                mediaChanged(tab)
+            }
+
+            override fun onDeactivated(session: GeckoSession, mediaSession: MediaSession) {
+                tab.mediaActive = false
+                tab.playing = false
+                mediaChanged(tab)
+            }
+
+            override fun onMetadata(session: GeckoSession, mediaSession: MediaSession, meta: MediaSession.Metadata) {
+                tab.mediaTitle = meta.title ?: ""
+                mediaChanged(tab)
+            }
+
+            override fun onPlay(session: GeckoSession, mediaSession: MediaSession) {
+                tab.media = mediaSession
+                tab.mediaActive = true
+                tab.playing = true
+                tab.playedAt = System.currentTimeMillis()
+                if (!mediaMultiple) {
+                    tabs.values.filter { it !== tab && it.playing }.forEach { it.media?.pause() }
+                }
+                mediaChanged(tab)
+            }
+
+            override fun onPause(session: GeckoSession, mediaSession: MediaSession) {
+                tab.playing = false
+                mediaChanged(tab)
+            }
+
+            override fun onStop(session: GeckoSession, mediaSession: MediaSession) {
+                tab.playing = false
+                mediaChanged(tab)
+            }
+        }
         s.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onTitleChange(session: GeckoSession, title: String?) =
                 emit(tab, "onTitle", title ?: "")
@@ -474,13 +630,22 @@ class BrowserChannel(
         downloads.discardAll()
         channel.setMethodCallHandler(null)
         view?.releaseSession()
-        tabs.values.forEach { shields.detach(it.session); it.session.close() }
+        tabs.values.forEach { shields.detach(it.session); forgetMedia(it); it.session.close() }
         tabs.clear()
+        if (MediaHub.control === hubControl) {
+            MediaHub.control = null
+            MediaHub.update(appContext, null)
+        }
     }
 
     /** A keyboard shortcut from MainActivity, for the selected tab. */
     fun shortcut(action: String) {
         channel.invokeMethod("onShortcut", mapOf("tab" to (selected ?: -1), "value" to action))
+    }
+
+    /** The media notification was tapped: show the tab that plays. */
+    fun showTab(id: Int) {
+        if (tabs.containsKey(id)) channel.invokeMethod("onShortcut", mapOf("tab" to id, "value" to "select:$id"))
     }
 
     /** Pull to refresh on the page: [progress] 0..1+, or released. */
@@ -533,8 +698,10 @@ class BrowserChannel(
                 if (tab != null) {
                     if (view?.session === tab.session) view?.releaseSession()
                     shields.detach(tab.session)
+                    forgetMedia(tab)
                     tab.session.close()
                     if (selected == id) selected = null
+                    refreshNotification()
                 }
                 result.success(tab != null)
             }
@@ -571,6 +738,68 @@ class BrowserChannel(
                 val url = call.argument<String>("url")?.takeIf { it.isNotBlank() }
                 if (url != null) tab.session.loadUri(url) else tab.session.reload()
                 result.success(tab.desktop)
+            }
+            // ---- audio mixer ----
+            "mediaVolume" -> {
+                val tab = tabs[call.argument<Int>("tab") ?: -1] ?: return result.error("no_tab", "no tab", null)
+                tab.volume = (call.argument<Int>("volume") ?: 100).coerceIn(0, 100)
+                sendVolume(tab)
+                emit(tab, "onMedia", mediaState(tab))
+                result.success(null)
+            }
+            "mediaMute" -> {
+                val tab = tabs[call.argument<Int>("tab") ?: -1] ?: return result.error("no_tab", "no tab", null)
+                tab.muted = call.argument<Boolean>("muted") == true
+                tab.media?.muteAudio(tab.muted)
+                sendVolume(tab)
+                emit(tab, "onMedia", mediaState(tab))
+                result.success(null)
+            }
+            "mediaControl" -> {
+                val tab = tabs[call.argument<Int>("tab") ?: -1] ?: return result.error("no_tab", "no tab", null)
+                mediaControl(tab, call.argument<String>("action") ?: "")
+                result.success(null)
+            }
+            "mediaPauseAll" -> {
+                tabs.values.filter { it.playing }.forEach { it.media?.pause() }
+                result.success(null)
+            }
+            "mediaConfig" -> {
+                mediaMultiple = call.argument<Boolean>("multiple") == true
+                mediaBackground = call.argument<Boolean>("background") != false
+                MediaHub.floating = call.argument<String>("floating") ?: "app"
+                MediaHub.now?.let { MediaService.refresh(appContext) }
+                refreshNotification()
+                result.success(null)
+            }
+            // Asks each media frame of the tab to report (self-test, smoke).
+            "mediaReport" -> {
+                val tab = tabs[call.argument<Int>("tab") ?: -1] ?: return result.error("no_tab", "no tab", null)
+                val ask = JSONObject().put("type", "report?")
+                tab.mediaPorts.toList().forEach { p -> try { p.postMessage(ask) } catch (_: Exception) {} }
+                result.success(tab.mediaPorts.size)
+            }
+            // What the notification would show (self-test).
+            "mediaNotice" -> result.success(
+                MediaHub.describe(
+                    call.argument<Boolean>("private") == true,
+                    call.argument<String>("title") ?: "",
+                    call.argument<String>("site") ?: "",
+                ),
+            )
+            "canDrawOverlays" -> result.success(android.provider.Settings.canDrawOverlays(appContext))
+            "askOverlay" -> {
+                try {
+                    appContext.startActivity(
+                        android.content.Intent(
+                            android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            android.net.Uri.parse("package:" + appContext.packageName),
+                        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.success(false)
+                }
             }
             "findClear" -> {
                 target(call)?.session?.finder?.clear()
@@ -620,9 +849,10 @@ class BrowserChannel(
             // cache, permissions, logins state). Flutter wipes its own data.
             "burn" -> {
                 view?.releaseSession()
-                tabs.values.forEach { shields.detach(it.session); it.session.close() }
+                tabs.values.forEach { shields.detach(it.session); forgetMedia(it); it.session.close() }
                 tabs.clear()
                 selected = null
+                refreshNotification()
                 downloads.discardAll()
                 runtime.storageController.clearData(StorageController.ClearFlags.ALL).accept(
                     { result.success(true) },
