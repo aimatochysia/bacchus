@@ -60,6 +60,32 @@ class TabState {
   /// Why the last try to show reader view failed, or ''.
   String readerError = '';
 
+  // ---- translation (Firefox's translator in Gecko) ----
+
+  /// Gecko thinks the page is in a language the user doesn't read.
+  bool translateExpected = false;
+
+  /// The page language Gecko detected, and the user's language.
+  String translateDocLang = '';
+  String translateUserLang = '';
+
+  /// Gecko can translate from the page language.
+  bool translateSupported = false;
+
+  /// The translation asked for ('' when the page shows as it came).
+  String translateFrom = '';
+  String translateTo = '';
+
+  /// Translated text shows on the page.
+  bool translateVisible = false;
+
+  /// The translator is loaded (the first translation downloads and starts it).
+  bool translateEngineReady = false;
+  String translateError = '';
+
+  /// A translation was asked for and shows (or is on its way).
+  bool get translated => translateTo.isNotEmpty;
+
   /// Search query sent with the next Startpage load (POST search), so the
   /// history entry can show it even though the URL doesn't.
   String? pendingQuery;
@@ -172,6 +198,9 @@ class BrowserController extends ChangeNotifier {
   /// Reader view state changed for a tab (readerable, on, error).
   void Function(TabState tab)? onReader;
 
+  /// Translation state changed for a tab.
+  void Function(TabState tab)? onTranslate;
+
   /// Download events (onDownloadStart/Progress/Done/Failed) with their data.
   void Function(String event, Map<String, dynamic> data)? onDownload;
 
@@ -276,6 +305,77 @@ class BrowserController extends ChangeNotifier {
   /// Pull to reload distance in dp; 0 turns it off.
   Future<void> setPullDistance(int dp) =>
       _channel.invokeMethod('setPullDistance', {'dp': dp});
+
+  // ---- translation ----
+
+  /// Translates [tab]'s page from [from] to [to] (BCP 47), downloading the
+  /// models first when needed.
+  Future<void> translatePage(int tab, String from, String to) => _channel
+      .invokeMethod('translatePage', {'tab': tab, 'from': from, 'to': to});
+
+  Future<void> translateRestore(int tab) =>
+      _channel.invokeMethod('translateRestore', {'tab': tab});
+
+  /// "Never translate this site" for [tab]'s site.
+  Future<bool> translateNeverSite(int tab) async =>
+      await _channel.invokeMethod<bool>('translateNeverSite', {'tab': tab}) ??
+      false;
+
+  Future<void> translateSetNeverSite(int tab, bool never) => _channel
+      .invokeMethod('translateSetNeverSite', {'tab': tab, 'never': never});
+
+  /// Engine support, preferred languages and the languages there are.
+  Future<TranslateInfo> translateInfo() async => TranslateInfo.fromMap(
+    await _channel.invokeMethod<Map>('translateInfo') ?? const {},
+  );
+
+  /// Language models: downloaded or not, and their size.
+  Future<List<TranslateModel>> translateModels() async => [
+    for (final m
+        in await _channel.invokeMethod<List>('translateModels') ?? const [])
+      TranslateModel.fromMap(Map<String, dynamic>.from(m as Map)),
+  ];
+
+  /// Downloads or deletes ([download] false) the models of [language], or
+  /// every model when [language] is null.
+  Future<void> translateModel(String? language, {required bool download}) =>
+      _channel.invokeMethod('translateModel', {
+        'language': language,
+        'op': download ? 'download' : 'delete',
+        'level': language == null ? 'all' : 'language',
+      });
+
+  /// Bytes translating [from] to [to] would download first (0: nothing).
+  Future<int> translateDownloadSize(String from, String to) async =>
+      await _channel.invokeMethod<int>('translateDownloadSize', {
+        'from': from,
+        'to': to,
+      }) ??
+      0;
+
+  /// Per language: 'always', 'offer' or 'never'.
+  Future<Map<String, String>> translateLanguageSettings() async {
+    final m = await _channel.invokeMethod<Map>('translateLanguageSettings');
+    return {for (final e in (m ?? const {}).entries) '${e.key}': '${e.value}'};
+  }
+
+  Future<void> translateSetLanguage(String language, String setting) =>
+      _channel.invokeMethod('translateSetLanguage', {
+        'language': language,
+        'setting': setting,
+      });
+
+  Future<List<String>> translateNeverSites() async => [
+    for (final s
+        in await _channel.invokeMethod<List>('translateNeverSites') ?? const [])
+      '$s',
+  ];
+
+  Future<void> translateSetNeverSiteFor(String origin, bool never) =>
+      _channel.invokeMethod('translateSetNeverSiteFor', {
+        'origin': origin,
+        'never': never,
+      });
 
   // ---- reader view ----
 
@@ -563,6 +663,11 @@ class BrowserController extends ChangeNotifier {
         t.readerable = false;
         t.readerOn = false;
         t.readerError = '';
+        t.translateExpected = false;
+        t.translateFrom = '';
+        t.translateTo = '';
+        t.translateVisible = false;
+        t.translateError = '';
         if (Uri.tryParse(t.url)?.host == 'www.startpage.com' &&
             t.url.contains('/sp/search')) {
           if (t.pendingQuery != null) t.query = t.pendingQuery;
@@ -610,6 +715,30 @@ class BrowserController extends ChangeNotifier {
         t.volume = (m['volume'] as int?) ?? t.volume;
         t.muted = m['muted'] == true;
         onMedia?.call(t);
+      case 'onTranslate':
+        final m = Map<String, dynamic>.from(value as Map);
+        if (m['expected'] == true || m['offer'] == true) {
+          t.translateExpected = true;
+        } else {
+          t.translateFrom = (m['from'] as String?) ?? '';
+          t.translateTo = (m['to'] as String?) ?? '';
+          t.translateVisible = m['visible'] == true;
+          t.translateEngineReady = m['engineReady'] == true;
+          t.translateError = (m['error'] as String?) ?? '';
+          final doc = (m['docLang'] as String?) ?? '';
+          if (doc.isNotEmpty) t.translateDocLang = doc;
+          final user = (m['userLang'] as String?) ?? '';
+          if (user.isNotEmpty) t.translateUserLang = user;
+          t.translateSupported = m['supported'] == true;
+          // A page in another language that Gecko can translate.
+          if (doc.isNotEmpty &&
+              user.isNotEmpty &&
+              t.translateSupported &&
+              baseLanguage(doc) != baseLanguage(user)) {
+            t.translateExpected = true;
+          }
+        }
+        onTranslate?.call(t);
       case 'onReader':
         final m = Map<String, dynamic>.from(value as Map);
         t.readerable = m['readerable'] == true;
@@ -694,4 +823,84 @@ class FindResult {
   /// 1-based number of the highlighted match.
   final int current;
   final int total;
+}
+
+/// "pt-BR" -> "pt": languages compared without their region.
+String baseLanguage(String tag) =>
+    tag.split(RegExp('[-_]')).first.toLowerCase();
+
+/// A language Gecko's translator knows, with its name in the app language.
+class TranslateLanguage {
+  const TranslateLanguage(this.code, this.name);
+  final String code;
+  final String name;
+}
+
+/// What translation can do on this phone.
+class TranslateInfo {
+  const TranslateInfo({
+    required this.supported,
+    this.preferred = const [],
+    this.from = const [],
+    this.to = const [],
+    this.error = '',
+  });
+
+  factory TranslateInfo.fromMap(Map<Object?, Object?> m) {
+    List<TranslateLanguage> langs(Object? l) => [
+      for (final e in (l as List?) ?? const [])
+        TranslateLanguage('${(e as Map)['code']}', '${e['name'] ?? e['code']}'),
+    ];
+    return TranslateInfo(
+      supported: m['supported'] == true,
+      preferred: [for (final p in (m['preferred'] as List?) ?? const []) '$p'],
+      from: langs(m['from']),
+      to: langs(m['to']),
+      error: (m['error'] as String?) ?? '',
+    );
+  }
+
+  /// The translator runs on this phone (it needs a recent CPU).
+  final bool supported;
+
+  /// The user's languages, most wanted first.
+  final List<String> preferred;
+  final List<TranslateLanguage> from;
+  final List<TranslateLanguage> to;
+  final String error;
+
+  /// Display name for [code], else the code itself.
+  String name(String code) {
+    for (final l in [...from, ...to]) {
+      if (l.code == code) return l.name;
+    }
+    for (final l in [...from, ...to]) {
+      if (baseLanguage(l.code) == baseLanguage(code)) return l.name;
+    }
+    return code;
+  }
+}
+
+/// A language's models on the phone.
+class TranslateModel {
+  const TranslateModel({
+    required this.code,
+    required this.name,
+    required this.downloaded,
+    required this.size,
+  });
+
+  factory TranslateModel.fromMap(Map<String, dynamic> m) => TranslateModel(
+    code: '${m['code'] ?? ''}',
+    name: '${m['name'] ?? m['code'] ?? ''}',
+    downloaded: m['downloaded'] == true,
+    size: (m['size'] as num?)?.toInt() ?? 0,
+  );
+
+  final String code;
+  final String name;
+  final bool downloaded;
+
+  /// Bytes, downloaded or to download.
+  final int size;
 }

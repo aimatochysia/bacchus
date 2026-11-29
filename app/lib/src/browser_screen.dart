@@ -35,6 +35,7 @@ import 'shields.dart';
 import 'shields_sheet.dart';
 import 'mixer_sheet.dart';
 import 'reader_sheet.dart';
+import 'translate_sheet.dart';
 import 'site_prefs.dart';
 import 'tab_session.dart';
 import 'tabs_sheet.dart';
@@ -69,6 +70,7 @@ enum _Menu {
   zoom,
   mixer,
   reader,
+  translate,
 }
 
 class BrowserScreen extends StatefulWidget {
@@ -364,6 +366,25 @@ class _BrowserScreenState extends State<BrowserScreen> {
           .invokeMethod<bool>('askNotifications')
           .catchError((Object _) => false);
     }
+  }
+
+  // ---- translation ----
+
+  bool get _translateShown {
+    final t = _browser.active;
+    if (t == null || !t.url.startsWith('http')) return false;
+    return t.translated || (t.translateExpected && _settings.translateOffer);
+  }
+
+  void _showTranslate() {
+    final t = _browser.active;
+    if (t == null || !mounted) return;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => TranslateSheet(browser: _browser, tab: t),
+    );
   }
 
   // ---- reader view ----
@@ -1027,6 +1048,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       await _sitePrefsCheck(log);
       await _mediaCheck(log);
       await _readerCheck(log);
+      await _translateCheck(log);
     } on Object catch (e) {
       log('error $e');
     } finally {
@@ -1245,6 +1267,67 @@ class _BrowserScreenState extends State<BrowserScreen> {
       }
     } on Object catch (e) {
       log('reader error $e');
+    }
+  }
+
+  /// Smoke test: on-device translation of a German Wikipedia page into
+  /// English. The emulator may lack the CPU features the translator needs,
+  /// and the first run downloads the models, so smoke.sh only requires the
+  /// language list; the translation itself is a warning when it doesn't
+  /// show in time. Downloaded models are deleted afterwards.
+  Future<void> _translateCheck(void Function(String) log) async {
+    try {
+      final info = await _browser.translateInfo();
+      log(
+        'translate supported ${info.supported} from ${info.from.length} '
+        'to ${info.to.length} preferred ${info.preferred.join(',')} '
+        'error ${info.error.isEmpty ? '-' : info.error}',
+      );
+      if (!info.supported) return;
+      await _browser.load('https://de.wikipedia.org/wiki/Dionysos');
+      final t = _browser.active;
+      if (t == null) return;
+      // The tab's previous page has a language too: wait for this one.
+      bool ready() =>
+          t.url.contains('de.wikipedia.org') && t.translateDocLang.isNotEmpty;
+      for (var i = 0; i < 60 && !ready(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+      log(
+        'translate page doc=${t.translateDocLang} user=${t.translateUserLang} '
+        'expected=${t.translateExpected} supported=${t.translateSupported}',
+      );
+      final size = await _browser.translateDownloadSize('de', 'en');
+      log('translate download $size');
+      try {
+        await _browser.translatePage(t.id, 'de', 'en');
+        log('translate asked');
+      } on Object catch (e) {
+        log('translate ask failed $e');
+      }
+      for (
+        var i = 0;
+        i < 240 && !t.translateVisible && t.translateError.isEmpty;
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+      log(
+        'translate visible=${t.translateVisible} ready=${t.translateEngineReady} '
+        'to=${t.translateTo} error=${t.translateError.isEmpty ? '-' : t.translateError}',
+      );
+      await _browser.translateRestore(t.id).catchError((Object _) {});
+      for (var i = 0; i < 20 && t.translated; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      }
+      log('translate restored=${!t.translated}');
+      await _browser.translateModel(null, download: false);
+      final left = (await _browser.translateModels()).where(
+        (m) => m.downloaded,
+      );
+      log('translate models left ${left.length}');
+    } on Object catch (e) {
+      log('translate error $e');
     }
   }
 
@@ -2203,6 +2286,34 @@ class _BrowserScreenState extends State<BrowserScreen> {
         ),
       );
     }
+    try {
+      final info = await _browser.translateInfo();
+      final models = info.supported
+          ? (await _browser.translateModels()).where((m) => m.downloaded)
+          : const <TranslateModel>[];
+      out.add(
+        SelfTestResult(
+          'Translation',
+          'translate',
+          'On-device translation',
+          TestStatus.info,
+          info.supported
+              ? '${info.from.length} languages; downloaded: '
+                    '${models.isEmpty ? 'none' : models.map((m) => m.name).join(', ')}'
+              : 'not supported on this phone${info.error.isEmpty ? '' : ' (${info.error})'}',
+        ),
+      );
+    } on Object catch (e) {
+      out.add(
+        SelfTestResult(
+          'Translation',
+          'translate',
+          'On-device translation',
+          TestStatus.info,
+          '$e',
+        ),
+      );
+    }
     final tabs = _browser.tabs;
     out.add(
       r(
@@ -2345,6 +2456,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
             onBurnOnExitChanged: _syncBurnOnExit,
             sitePrefs: _prefs,
             canDrawOverlays: _browser.canDrawOverlays,
+            onTranslation: () =>
+                _push(TranslationSettingsScreen(browser: _browser)),
             askOverlay: _browser.askOverlay,
           ),
         );
@@ -2368,6 +2481,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
         _showMixer();
       case _Menu.reader:
         _toggleReader();
+      case _Menu.translate:
+        _showTranslate();
     }
   }
 
@@ -2437,6 +2552,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
       readerable: _browser.active?.readerable ?? false,
       readerOn: _browser.active?.readerOn ?? false,
       onReader: _toggleReader,
+      translateShown: _translateShown,
+      translated: _browser.active?.translated ?? false,
+      onTranslate: _showTranslate,
     );
     return PopScope(
       canPop: false,
@@ -2627,7 +2745,16 @@ class _Toolbar extends StatelessWidget {
     this.readerable = false,
     this.readerOn = false,
     this.onReader,
+    this.translateShown = false,
+    this.translated = false,
+    this.onTranslate,
   });
+
+  /// The translate button shows (the page is in another language, or is
+  /// translated), and whether the page is translated.
+  final bool translateShown;
+  final bool translated;
+  final VoidCallback? onTranslate;
 
   /// The page is an article (reader view can show it), and whether it does.
   final bool readerable;
@@ -2714,21 +2841,39 @@ class _Toolbar extends StatelessWidget {
                   borderRadius: BorderRadius.circular(24),
                   borderSide: BorderSide.none,
                 ),
-                suffixIcon: readerable
-                    ? IconButton(
-                        tooltip: readerOn
-                            ? 'Reader view settings'
-                            : 'Reader view',
-                        isSelected: readerOn,
-                        onPressed: onReader,
-                        icon: const Icon(
-                          Icons.chrome_reader_mode_outlined,
-                          size: 20,
-                        ),
-                        selectedIcon: const Icon(
-                          Icons.chrome_reader_mode,
-                          size: 20,
-                        ),
+                suffixIcon: readerable || translateShown
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (translateShown)
+                            IconButton(
+                              tooltip: 'Translate page',
+                              isSelected: translated,
+                              onPressed: onTranslate,
+                              icon: const Icon(Icons.translate, size: 20),
+                              selectedIcon: Icon(
+                                Icons.g_translate,
+                                size: 20,
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
+                            ),
+                          if (readerable)
+                            IconButton(
+                              tooltip: readerOn
+                                  ? 'Reader view settings'
+                                  : 'Reader view',
+                              isSelected: readerOn,
+                              onPressed: onReader,
+                              icon: const Icon(
+                                Icons.chrome_reader_mode_outlined,
+                                size: 20,
+                              ),
+                              selectedIcon: const Icon(
+                                Icons.chrome_reader_mode,
+                                size: 20,
+                              ),
+                            ),
+                        ],
                       )
                     : null,
                 prefixIcon: IconButton(
@@ -2810,6 +2955,12 @@ class _Toolbar extends StatelessWidget {
               item(_Menu.mixer, Icons.graphic_eq, 'Sound'),
               const PopupMenuDivider(),
               item(_Menu.find, Icons.find_in_page_outlined, 'Find in page'),
+              item(
+                _Menu.translate,
+                Icons.translate,
+                'Translate page',
+                enabled: webPage,
+              ),
               item(
                 _Menu.reader,
                 Icons.chrome_reader_mode_outlined,

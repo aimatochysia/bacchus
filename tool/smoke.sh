@@ -102,7 +102,7 @@ if [ "$ok" = 1 ]; then
     # tone starts muted; a tap after BACCHUS_MEDIA_READY turns its sound on),
     # before BACCHUS_TABS_END.
     tapped=0
-    for i in $(seq 1 80); do
+    for i in $(seq 1 130); do
       if timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_TABS_END"; then break; fi
       if [ "$tapped" = 0 ] && timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_MEDIA_READY"; then
         size=$(timeout 20 adb shell wm size | sed -n 's/.*: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -n 1)
@@ -177,6 +177,20 @@ if [ "$ok" = 1 ]; then
       ok=0; echo "::error::reader view: the article's title or text is missing"
     elif ! grep -qE "^reader closed on=false" smoke/tabs.txt; then
       ok=0; echo "::error::reader view: it did not close"
+    fi
+    # On-device translation (German Wikipedia into English).
+    grep -E "^translate " smoke/tabs.txt || true
+    if grep -qE "^translate supported false" smoke/tabs.txt; then
+      echo "::warning::translation: the translator isn't supported on this emulator"
+    elif ! grep -qE "^translate supported true from [1-9][0-9]* to [1-9]" smoke/tabs.txt; then
+      ok=0; echo "::error::translation: no languages listed (the model list from Mozilla did not load)"
+    else
+      if ! grep -qE "^translate visible=true" smoke/tabs.txt; then
+        echo "::warning::translation: the translated text didn't show in time (download or emulator speed)"
+      fi
+      if ! grep -qE "^translate models left 0" smoke/tabs.txt; then
+        ok=0; echo "::error::translation: downloaded languages were not deleted"
+      fi
     fi
     if ! grep -qE "^media paused .*playing=0" smoke/tabs.txt; then
       echo "::warning::audio mixer: pause did not reach the page (needs Gecko's media session, which the silent emulator may not start)"
