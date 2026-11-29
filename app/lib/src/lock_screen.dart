@@ -156,7 +156,7 @@ class _LockScreenState extends State<LockScreen> {
   @override
   void initState() {
     super.initState();
-    Auth.setSecure(true);
+    Auth.setSecure(true, reason: 'lock');
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
       if (widget.lock.waitLeft != null && mounted) setState(() {});
     });
@@ -180,7 +180,7 @@ class _LockScreenState extends State<LockScreen> {
   @override
   void dispose() {
     _tick?.cancel();
-    Auth.setSecure(false);
+    Auth.setSecure(false, reason: 'lock');
     super.dispose();
   }
 

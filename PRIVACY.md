@@ -16,6 +16,8 @@ anything from the app.
 | Cookies, site storage, cache | Browser engine storage | Cookies are isolated per site. Private tabs keep nothing after they close. The disk cache is off. |
 | Downloads | Your Downloads folder, once you save them | Checked on the phone before saving |
 | Zoom levels and desktop-site choices, per main domain (normal tabs only) | App storage, in the same encrypted store | Private tabs use them but never save their own; theirs are forgotten when the last private tab closes. Burn and "Forget this site" clear them. |
+| New tab page pictures you pick | App storage (not encrypted) | Bacchus gets only the picture you choose in Android's photo picker, and keeps a smaller copy. Burn leaves it; "Remove picture" in Settings → Appearance deletes it. |
+| Tab card previews (small pictures of open tabs) | Memory only | Never written to storage, private tabs included; gone when the tab closes, on Burn and when Bacchus closes. |
 | Pages saved as PDF | Where you choose to save them | Made on the phone. The temporary copy in app storage is deleted as soon as it is saved or the save is cancelled. |
 
 Android's app backup is turned off, so none of this is copied to Google's cloud. "Burn"
@@ -38,6 +40,9 @@ Nothing is sent anywhere; the article's own images load from the site as they wo
 The sound notification shows what plays and the site's name. For a private tab it says only
 "Private tab", and the locked screen only ever says "Playing in Bacchus". The audio mixer's
 volume settings live in memory only and are gone when the tab closes.
+
+While a private tab is in front, Android is told to keep Bacchus out of screenshots and to blank
+its picture in recent apps; the lock screen and the password vault do the same.
 
 Copying a link or a page address (long-press menu, or the menu's "Copy clean address") takes out the same tracking tags that Bacchus removes before loading a page, like `utm_*`, `fbclid` and `gclid`, so a shared link doesn't carry them on.
 
@@ -79,6 +84,7 @@ kept in your encrypted history on the phone; you can turn this off in Settings.
 | Display over other apps | Only if you choose "Everywhere" for the floating mixer button in Settings → Audio, and only shown while a tab plays. Asked at that moment. |
 
 Bacchus does not ask for camera, microphone, location or storage permissions, so sites can't use them either.
+Pictures for the new tab page come through Android's photo picker, which needs no permission.
 Sites asking for location, notifications or other permissions are refused without a prompt.
 Video without sound may start by itself; sound starts only when you tap play.
 

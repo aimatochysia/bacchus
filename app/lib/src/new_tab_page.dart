@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -89,7 +90,19 @@ class NewTabPage extends StatefulWidget {
     required this.searchHint,
     required this.onSearch,
     required this.onOpen,
+    this.backgroundPath,
+    this.backgroundVersion = 0,
+    this.dim = 30,
   });
+
+  /// A picture behind the page (app storage), or null for none.
+  final String? backgroundPath;
+
+  /// Changes when the picture file is replaced, so the old one is dropped.
+  final int backgroundVersion;
+
+  /// Darkening over the picture, 0 to 80 (%).
+  final int dim;
 
   final Store? store;
   final bool private;
@@ -261,11 +274,53 @@ class _NewTabPageState extends State<NewTabPage> {
   }
 
   @override
+  void didUpdateWidget(NewTabPage old) {
+    super.didUpdateWidget(old);
+    final path = old.backgroundPath;
+    if (path != null && old.backgroundVersion != widget.backgroundVersion) {
+      FileImage(File(path)).evict();
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final path = widget.backgroundPath;
+    if (path == null) {
+      return _page(context, Theme.of(context).colorScheme.surface);
+    }
+    // On a picture: dimmed, with the page in its dark colours so text
+    // stays readable.
+    final look = ThemeData(
+      colorSchemeSeed: Theme.of(context).colorScheme.primary,
+      brightness: Brightness.dark,
+    );
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        const ColoredBox(color: Colors.black),
+        Image.file(
+          File(path),
+          key: ValueKey('$path#${widget.backgroundVersion}'),
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          errorBuilder: (_, _, _) => const SizedBox.shrink(),
+        ),
+        ColoredBox(
+          color: Colors.black.withValues(alpha: widget.dim.clamp(0, 80) / 100),
+        ),
+        Theme(
+          data: look,
+          child: Builder(builder: (c) => _page(c, Colors.transparent)),
+        ),
+      ],
+    );
+  }
+
+  Widget _page(BuildContext context, Color background) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     return ColoredBox(
-      color: scheme.surface,
+      color: background,
       child: LayoutBuilder(
         builder: (context, box) {
           final wide = box.maxWidth > 600;
@@ -277,9 +332,7 @@ class _NewTabPageState extends State<NewTabPage> {
             children: [
               Center(
                 child: Icon(
-                  widget.private
-                      ? Icons.visibility_off_outlined
-                      : Icons.shield_outlined,
+                  widget.private ? Icons.masks_outlined : Icons.shield_outlined,
                   size: 40,
                   color: scheme.primary,
                 ),

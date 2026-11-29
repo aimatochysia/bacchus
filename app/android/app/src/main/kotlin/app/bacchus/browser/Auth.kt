@@ -76,6 +76,9 @@ class Auth(private val activity: FragmentActivity) {
                 }
             }
             "forgetVaultKey" -> { forget(); result.success(null) }
+            "isSecure" -> result.success(
+                (activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0,
+            )
             "setSecure" -> {
                 if (call.argument<Boolean>("on") == true) {
                     activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)

@@ -64,16 +64,27 @@ class BacchusApp extends StatefulWidget {
 }
 
 class _BacchusAppState extends State<BacchusApp> with WidgetsBindingObserver {
-  static const _seed = Color(0xFF8E2BD6); // grape purple from the icon
-
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _look = _lookKey();
+    widget.settings.addListener(_onSettings);
+  }
+
+  String _look = '';
+  String _lookKey() => '${widget.settings.accent}/${widget.settings.themeMode}';
+
+  /// Rebuilds the app's theme only when the look changed, not on every
+  /// setting.
+  void _onSettings() {
+    final k = _lookKey();
+    if (k != _look) setState(() => _look = k);
   }
 
   @override
   void dispose() {
+    widget.settings.removeListener(_onSettings);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -90,11 +101,19 @@ class _BacchusAppState extends State<BacchusApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    // Theme mode and accent colour come from Settings, Look.
+    final s = widget.settings;
+    final seed = Color(s.accent);
     return MaterialApp(
       title: 'Bacchus',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(colorSchemeSeed: _seed, brightness: Brightness.light),
-      darkTheme: ThemeData(colorSchemeSeed: _seed, brightness: Brightness.dark),
+      themeMode: switch (s.themeMode) {
+        'light' => ThemeMode.light,
+        'dark' => ThemeMode.dark,
+        _ => ThemeMode.system,
+      },
+      theme: ThemeData(colorSchemeSeed: seed, brightness: Brightness.light),
+      darkTheme: ThemeData(colorSchemeSeed: seed, brightness: Brightness.dark),
       home: ListenableBuilder(
         listenable: Listenable.merge([widget.lock, widget.settings]),
         builder: (context, _) => Stack(
