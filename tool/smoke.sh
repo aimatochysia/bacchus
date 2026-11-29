@@ -220,6 +220,17 @@ if [ "$ok" = 1 ]; then
     timeout 60 adb logcat -d -s flutter:I | sed -n 's/.*BACCHUS_YT \(.*\)$/\1/p' || true
     timeout 30 adb shell top -b -n 1 -m 8 || true
     timeout 30 adb exec-out screencap -p > smoke/youtube.png || true
+    # Cloudflare's check on disgrowth.net (hael's site), relaxed as a user
+    # would. Informational: screenshots every 10 s while the app logs the tab.
+    for i in $(seq 1 9); do
+      sleep 10
+      timeout 30 adb exec-out screencap -p > "smoke/cloudflare-$i.png" || true
+      if timeout 20 adb logcat -d -s flutter:I | grep -q "BACCHUS_CF_END"; then break; fi
+      if ! timeout 20 adb shell pidof "$pkg" >/dev/null; then ok=0; echo "process gone on the Cloudflare check"; break; fi
+    done
+    echo "---- Cloudflare check on disgrowth.net (informational) ----"
+    timeout 60 adb logcat -d -s flutter:I | sed -n 's/.*BACCHUS_CF \(.*\)$/\1/p' || true
+    timeout 60 adb logcat -d -v threadtime | grep -iE "cloudflare|turnstile|challenge-platform|cdn-cgi" | tail -n 60 || true
   fi
   timeout 60 adb logcat -d -v threadtime > smoke/logcat.txt || true
   echo "---- web console (dev builds) ----"
