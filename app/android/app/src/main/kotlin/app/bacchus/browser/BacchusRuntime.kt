@@ -91,14 +91,19 @@ object BacchusRuntime {
         "urlclassifier.features.fingerprinting.skipURLs" to HUMAN_CHECKS,
         "urlclassifier.features.cryptomining.skipURLs" to HUMAN_CHECKS,
         "urlclassifier.features.socialtracking.skipURLs" to HUMAN_CHECKS,
+        // Annotated trackers get no third-party cookies, and the checks need
+        // theirs (Firefox exempts reCAPTCHA here too).
+        "urlclassifier.trackingAnnotationSkipURLs" to HUMAN_CHECKS,
     )
 
     // Only the check frames and the hosts they talk to: Cloudflare's
-    // challenge hosts (brunhild., hagen. and so on), reCAPTCHA under its
+    // challenge hosts (brunhild., hagen., ca1.cloudflarecaptcha.com and so
+    // on), reCAPTCHA under its
     // paths on google.com and gstatic.com (the rest of Google stays
     // blocked where the lists block it), recaptcha.net, and hCaptcha.
     private const val HUMAN_CHECKS = "\"" +
         "*://challenges.cloudflare.com/*,*://*.challenges.cloudflare.com/*," +
+        "*://*.cloudflarecaptcha.com/*," +
         "*://www.google.com/recaptcha/*,*://www.gstatic.com/recaptcha/*," +
         "*://www.recaptcha.net/*,*://recaptcha.net/*," +
         "*://hcaptcha.com/*,*://*.hcaptcha.com/*" +

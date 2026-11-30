@@ -412,6 +412,7 @@ const beaconProbe = [];
 
 const HUMAN_CHECK = [
   /^https:\/\/([a-z0-9-]+\.)*challenges\.cloudflare\.com\//,
+  /^https:\/\/([a-z0-9-]+\.)*cloudflarecaptcha\.com\//,
   /^https:\/\/www\.(google|gstatic)\.com\/recaptcha\//,
   /^https:\/\/(www\.)?recaptcha\.net\//,
   /^https:\/\/([a-z0-9-]+\.)*hcaptcha\.com\//,
