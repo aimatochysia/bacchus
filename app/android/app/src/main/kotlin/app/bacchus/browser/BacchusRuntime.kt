@@ -82,19 +82,32 @@ object BacchusRuntime {
         // On-device translation (Firefox's translator). Models are fetched
         // from Mozilla only when a language is first translated.
         "browser.translations.enable" to "true",
-        // Cloudflare's challenge (Turnstile) is on Gecko's tracker lists;
-        // Firefox lets it through with its remotely updated "baseline"
-        // exceptions, which GeckoView here doesn't get. Without this every
-        // Cloudflare check loops on "Just a moment..." and then fails with
-        // "incompatible browser extension or network configuration".
-        "urlclassifier.trackingSkipURLs" to TURNSTILE,
-        "urlclassifier.features.fingerprinting.skipURLs" to TURNSTILE,
-        "urlclassifier.features.cryptomining.skipURLs" to TURNSTILE,
-        "urlclassifier.features.socialtracking.skipURLs" to TURNSTILE,
+        // Human checks (Cloudflare Turnstile, reCAPTCHA, hCaptcha) are on
+        // Gecko's tracker lists; Firefox lets them through with its remotely
+        // updated "baseline" exceptions, which GeckoView here doesn't get.
+        // Without this a Cloudflare check loops on "Just a moment..." and
+        // then fails, and a reCAPTCHA never shows.
+        "urlclassifier.trackingSkipURLs" to HUMAN_CHECKS,
+        "urlclassifier.features.fingerprinting.skipURLs" to HUMAN_CHECKS,
+        "urlclassifier.features.cryptomining.skipURLs" to HUMAN_CHECKS,
+        "urlclassifier.features.socialtracking.skipURLs" to HUMAN_CHECKS,
+        // Annotated trackers get no third-party cookies, and the checks need
+        // theirs (Firefox exempts reCAPTCHA here too).
+        "urlclassifier.trackingAnnotationSkipURLs" to HUMAN_CHECKS,
     )
 
-    // The frame and the hosts it talks to (brunhild., hagen. and so on).
-    private const val TURNSTILE = "\"*://challenges.cloudflare.com/*,*://*.challenges.cloudflare.com/*\""
+    // Only the check frames and the hosts they talk to: Cloudflare's
+    // challenge hosts (brunhild., hagen., ca1.cloudflarecaptcha.com and so
+    // on), reCAPTCHA under its
+    // paths on google.com and gstatic.com (the rest of Google stays
+    // blocked where the lists block it), recaptcha.net, and hCaptcha.
+    private const val HUMAN_CHECKS = "\"" +
+        "*://challenges.cloudflare.com/*,*://*.challenges.cloudflare.com/*," +
+        "*://*.cloudflarecaptcha.com/*," +
+        "*://www.google.com/recaptcha/*,*://www.gstatic.com/recaptcha/*," +
+        "*://www.recaptcha.net/*,*://recaptcha.net/*," +
+        "*://hcaptcha.com/*,*://*.hcaptcha.com/*" +
+        "\""
 
     private val STRIP_PARAMS = arrayOf(
         "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id",

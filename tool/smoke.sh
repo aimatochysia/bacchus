@@ -226,6 +226,22 @@ if [ "$ok" = 1 ]; then
     if grep -q "challenges.cloudflare.com.*blocked because Enhanced Tracking Protection" smoke/cloudflare.txt; then
       ok=0; echo "::error::Cloudflare check: tracking protection blocked challenges.cloudflare.com"
     fi
+    echo "---- Firefox's own exceptions for human checks (remote settings) ----"
+    curl -s -m 30 "https://firefox.settings.services.mozilla.com/v1/buckets/main/collections/url-classifier-exceptions/records" \
+      | python3 -c 'import json,sys
+for e in json.load(sys.stdin).get("data", []):
+    u = e.get("urlPattern", "")
+    if any(k in u for k in ("captcha", "challenges.cloudflare", "gstatic", "arkoselabs", "funcaptcha")):
+        print(e.get("category"), u, e.get("topLevelUrlPattern", "") or "-", ",".join(e.get("classifierFeatures", [])))' || true
+    echo "---- reCAPTCHA demo ----"
+    timeout 60 adb logcat -d -v threadtime | grep -E "recaptcha|gstatic" | grep -v GeckoDebugConfig > smoke/recaptcha.txt || true
+    grep -E "LocationChange|blocked because|Blocked" smoke/recaptcha.txt | tail -n 30
+    if grep -qE "(recaptcha|gstatic).*blocked because Enhanced Tracking Protection" smoke/recaptcha.txt; then
+      ok=0; echo "::error::reCAPTCHA: tracking protection blocked its script or frame"
+    fi
+    if ! grep -q "LocationChange uri=https://www.google.com/recaptcha/api2/anchor" smoke/recaptcha.txt; then
+      echo "::warning::reCAPTCHA: its checkbox frame did not load on the demo page"
+    fi
     if grep -q "challenges.cloudflare.com.*CORS request did not succeed" smoke/cloudflare.txt; then
       echo "::warning::Cloudflare check: a request to its challenge servers did not get through"
     fi

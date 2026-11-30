@@ -1075,6 +1075,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   /// hael's own site behind Cloudflare, for the challenge check.
   static const _cfSite = 'https://disgrowth.net/';
+  static const _recaptchaDemo = 'https://www.google.com/recaptcha/api2/demo';
 
   /// Smoke test: open a site behind Cloudflare's check and log what the tab
   /// shows for a minute (tool/smoke.sh takes screenshots meanwhile).
@@ -1104,6 +1105,13 @@ class _BrowserScreenState extends State<BrowserScreen> {
       }
       final t = _browser.tab(id);
       log('final ${t?.label} @ ${t?.url} blocked=${t?.blocked ?? 0}');
+      // Google's reCAPTCHA demo: smoke.sh checks that its frames load.
+      await _browser.load(_recaptchaDemo, tab: id);
+      for (var i = 0; i < 20; i++) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+      }
+      final r = _browser.tab(id);
+      log('recaptcha ${r?.label} @ ${r?.url} blocked=${r?.blocked ?? 0}');
     } on Object catch (e) {
       log('error $e');
     } finally {
