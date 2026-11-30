@@ -521,8 +521,14 @@ class BrowserController extends ChangeNotifier {
   Future<bool> setBuiltInKeyboard(bool on) async =>
       await _channel.invokeMethod<bool>('setBuiltInKeyboard', {'on': on}) ??
       false;
-  Future<void> kbCommit(String text) =>
-      _channel.invokeMethod('kbCommit', {'tab': _activeId, 'text': text});
+
+  /// Types [text] into the page's focused input. True when the page took it.
+  Future<bool> kbCommit(String text) async =>
+      await _channel.invokeMethod<bool>('kbCommit', {
+        'tab': _activeId,
+        'text': text,
+      }) ??
+      false;
   Future<void> kbDelete() =>
       _channel.invokeMethod('kbDelete', {'tab': _activeId});
   Future<void> kbEnter() =>

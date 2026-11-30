@@ -200,6 +200,9 @@ if [ "$ok" = 1 ]; then
     if ! grep -qE "^look preview bytes=[0-9]{4,} jpeg=true" smoke/tabs.txt; then
       ok=0; echo "::error::tab cards: no preview of the page was taken"
     fi
+    if ! grep -qx "typing commit=true title=typed:bacchus" smoke/tabs.txt; then
+      ok=0; echo "::error::built-in keyboard: text typed into a page input did not arrive"
+    fi
     if ! grep -qx "look secure normal=false private=true after=false" smoke/tabs.txt; then
       ok=0; echo "::error::private look: a private tab in front must block screenshots, and only then"
     fi
