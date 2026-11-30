@@ -410,12 +410,14 @@ let beaconsBlocked = 0;
 // The self-test's beacon (?bacchus_beacon=1), as the engine saw it.
 const beaconProbe = [];
 
-function hostOf(url) {
-  try {
-    return new URL(url).hostname;
-  } catch (e) {
-    return "";
-  }
+const HUMAN_CHECK = [
+  /^https:\/\/([a-z0-9-]+\.)*challenges\.cloudflare\.com\//,
+  /^https:\/\/www\.(google|gstatic)\.com\/recaptcha\//,
+  /^https:\/\/(www\.)?recaptcha\.net\//,
+  /^https:\/\/([a-z0-9-]+\.)*hcaptcha\.com\//,
+];
+function humanCheck(url) {
+  return HUMAN_CHECK.some((r) => r.test(url));
 }
 
 function decide(details) {
@@ -440,8 +442,9 @@ function decide(details) {
     beaconProbe.push(type + " from " + String(source).slice(0, 40));
   }
   if (off(details.tabId, source)) return {};
-  // Cloudflare's human check fails if any of its own requests is held back.
-  if (/(^|\.)challenges\.cloudflare\.com$/.test(hostOf(details.url))) return {};
+  // Human checks (Cloudflare, reCAPTCHA, hCaptcha) fail if any of their own
+  // requests is held back.
+  if (humanCheck(details.url)) return {};
   // sendBeacon and <a ping> to another site only ever track.
   if (type === "beacon" || type === "ping") {
     try {
