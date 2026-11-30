@@ -1016,18 +1016,33 @@ class BrowserChannel(
                 val tab = target(call)
                 val ic = tab?.input ?: tab?.session?.textInput?.onCreateInputConnection(EditorInfo())?.also { tab.input = it }
                 if (ic == null) return result.success(false)
-                when (call.method) {
-                    "kbCommit" -> ic.commitText(call.argument<String>("text") ?: "", 1)
-                    "kbDelete" -> {
-                        val sel = ic.getSelectedText(0)
-                        if (!sel.isNullOrEmpty()) ic.commitText("", 1) else ic.deleteSurroundingTextInCodePoints(1, 0)
+                // Gecko's input connection only takes calls on its own thread:
+                // once the page view has had focus, Android moves it to a
+                // background thread, and calls from here throw (so typing into
+                // pages did nothing). Run them where an IME would.
+                val main = android.os.Handler(android.os.Looper.getMainLooper())
+                val icThread = ic.handler ?: main
+                val text = call.argument<String>("text") ?: ""
+                val method = call.method
+                icThread.post {
+                    val ok = try {
+                        when (method) {
+                            "kbCommit" -> ic.commitText(text, 1)
+                            "kbDelete" -> {
+                                val sel = ic.getSelectedText(0)
+                                if (!sel.isNullOrEmpty()) ic.commitText("", 1) else ic.deleteSurroundingTextInCodePoints(1, 0)
+                            }
+                            else -> {
+                                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+                                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+                            }
+                        }
+                    } catch (e: Exception) {
+                        android.util.Log.w("BacchusKeyboard", "$method failed", e)
+                        false
                     }
-                    else -> {
-                        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-                        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
-                    }
+                    main.post { result.success(ok) }
                 }
-                result.success(true)
             }
             "darkConfig" -> {
                 @Suppress("UNCHECKED_CAST")

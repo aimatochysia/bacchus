@@ -1062,6 +1062,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       await _readerCheck(log);
       await _translateCheck(log);
       await _lookCheck(log);
+      await _typingCheck(log);
     } on Object catch (e) {
       log('error $e');
     } finally {
@@ -1463,6 +1464,30 @@ class _BrowserScreenState extends State<BrowserScreen> {
       );
     } on Object catch (e) {
       log('look error $e');
+    }
+  }
+
+  /// Smoke test: the built-in keyboard types into a page. The page's input
+  /// has focus on load and copies what it gets into the title.
+  Future<void> _typingCheck(void Function(String) log) async {
+    try {
+      final t = _browser.active;
+      if (t == null) return;
+      await _browser.load(
+        'data:text/html,<title>typing</title><input id=q autofocus '
+        'oninput="document.title=\'typed:\'%2Bthis.value">',
+      );
+      for (var i = 0; i < 40 && (t.loading || t.label != 'typing'); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
+      await Future<void>.delayed(const Duration(seconds: 1));
+      final ok = await _browser.kbCommit('bacchus');
+      for (var i = 0; i < 20 && !t.label.startsWith('typed:'); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
+      log('typing commit=$ok title=${t.label}');
+    } on Object catch (e) {
+      log('typing error $e');
     }
   }
 
