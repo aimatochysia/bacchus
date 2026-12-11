@@ -1578,6 +1578,26 @@ class _BrowserScreenState extends State<BrowserScreen> {
         await Future<void>.delayed(const Duration(milliseconds: 250));
       }
       log('iconfont title=${t.label}');
+      const css =
+          'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css';
+      const font =
+          'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/fonts/fontawesome-webfont.woff2?v=4.7.0';
+      for (final (name, url, type) in [
+        ('css', css, 'stylesheet'),
+        ('font', font, 'font'),
+        (
+          'jsdelivr',
+          'https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css',
+          'stylesheet',
+        ),
+      ]) {
+        for (final source in ['https://example.com/', 'data:text/html,x']) {
+          final d = await _browser
+              .shieldsCheck(url, source, type)
+              .timeout(const Duration(seconds: 5), onTimeout: () => 'timeout');
+          log('iconfont shields $name from ${source.substring(0, 10)}: $d');
+        }
+      }
     } on Object catch (e) {
       log('iconfont error $e');
     }

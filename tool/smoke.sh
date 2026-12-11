@@ -203,7 +203,7 @@ if [ "$ok" = 1 ]; then
     if ! grep -qx "typing commit=true title=typed:bacchus" smoke/tabs.txt; then
       ok=0; echo "::error::built-in keyboard: text typed into a page input did not arrive"
     fi
-    grep -E "^(sweep|iconfont) " smoke/tabs.txt || true
+    grep -E "^(sweep|iconfont)" smoke/tabs.txt || true
     if ! grep -qx 'sweep before="bacchus two" select=true title="typed:bacchus"' smoke/tabs.txt; then
       ok=0; echo "::error::built-in keyboard: backspace swipe did not select and delete the last word in a page input"
     fi

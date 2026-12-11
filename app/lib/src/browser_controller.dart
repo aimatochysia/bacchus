@@ -579,6 +579,15 @@ class BrowserController extends ChangeNotifier {
   Future<void> shieldsUpdate() => _channel.invokeMethod('shieldsUpdate');
   Future<void> shieldsStatus() => _channel.invokeMethod('shieldsStatus');
 
+  /// What Shields would do with a request (self-test), as JSON text.
+  Future<String> shieldsCheck(String url, String source, String type) async =>
+      await _channel.invokeMethod<String>('shieldsCheck', {
+        'url': url,
+        'source': source,
+        'type': type,
+      }) ??
+      '';
+
   Future<void> downloadCancel(int id) =>
       _channel.invokeMethod('downloadCancel', {'id': id});
   Future<void> downloadDiscard(int id) =>

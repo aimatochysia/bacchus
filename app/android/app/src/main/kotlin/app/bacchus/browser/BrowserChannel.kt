@@ -1070,6 +1070,11 @@ class BrowserChannel(
             "darkStatus" -> { dark.requestStatus(); result.success(null) }
             "shieldsUpdate" -> { shields.update(); result.success(null) }
             "shieldsStatus" -> { shields.requestStatus(); result.success(null) }
+            "shieldsCheck" -> shields.check(
+                call.argument<String>("url") ?: "",
+                call.argument<String>("source") ?: "",
+                call.argument<String>("type") ?: "script",
+            ) { json -> main.post { result.success(json) } }
             "deviceInfo" -> result.success(
                 mapOf(
                     "android" to Build.VERSION.RELEASE,
