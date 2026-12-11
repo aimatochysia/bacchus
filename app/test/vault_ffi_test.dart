@@ -38,6 +38,9 @@ void main() {
     expect(v.get(id).password, 'pw1');
     expect(v.find('https://www.example.com').single.username, 'me');
     expect(v.find('https://other.example'), isEmpty);
+    // The engine asks by domain: a www. login is found for "example.com".
+    expect(v.findDomain('example.com').single.username, 'me');
+    expect(v.findDomain('notexample.com'), isEmpty);
 
     final kek = v.kek();
     v.lock();
@@ -73,6 +76,24 @@ void main() {
     expect(v.exists, isFalse);
   }, skip: skip);
 
+  test('vault locks after the app sat in the background', () async {
+    final core = NativeCore.load(path: lib.absolute.path);
+    final dir = Directory.systemTemp.createTempSync('bacchus-vault');
+    addTearDown(() {
+      core.call('vault.lock');
+      dir.deleteSync(recursive: true);
+    });
+    final v = VaultService(core, '${dir.path}/v.bchv')..refresh();
+    await v.create('correct horse battery');
+    v.onBackground();
+    v.onResume();
+    expect(v.unlocked, isTrue, reason: 'a quick switch keeps it open');
+    v.backgroundLock = Duration.zero;
+    v.onBackground();
+    v.onResume();
+    expect(v.unlocked, isFalse);
+  }, skip: skip);
+
   test('app lock PIN', () async {
     final core = NativeCore.load(path: lib.absolute.path);
     final s = AppSettings();
@@ -90,6 +111,10 @@ void main() {
     }
     expect(lock.waitLeft, isNotNull);
     expect(await lock.tryPin('1234'), isFalse, reason: 'blocked while waiting');
+    // Killing the app (a new AppLock on the same settings) keeps the wait.
+    final again = AppLock(s, core);
+    expect(again.waitLeft, isNotNull, reason: 'wait survives a restart');
+    expect(await again.tryPin('1234'), isFalse);
   }, skip: skip);
 
   test('keyboard through FFI', () {

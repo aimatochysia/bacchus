@@ -531,6 +531,19 @@ class BrowserController extends ChangeNotifier {
       false;
   Future<void> kbDelete() =>
       _channel.invokeMethod('kbDelete', {'tab': _activeId});
+
+  /// Text before the caret in the page's focused input (up to 1000 units).
+  Future<String> kbBefore() async =>
+      await _channel.invokeMethod<String>('kbBefore', {'tab': _activeId}) ?? '';
+
+  /// Selects [chars] UTF-16 units before where the caret was when
+  /// [kbBefore] was read; 0 puts the caret back. kbDelete then deletes it.
+  Future<bool> kbSelectBack(int chars) async =>
+      await _channel.invokeMethod<bool>('kbSelectBack', {
+        'tab': _activeId,
+        'chars': chars,
+      }) ??
+      false;
   Future<void> kbEnter() =>
       _channel.invokeMethod('kbEnter', {'tab': _activeId});
 
@@ -565,6 +578,15 @@ class BrowserController extends ChangeNotifier {
       _channel.invokeMethod<String>('uboDashboard');
   Future<void> shieldsUpdate() => _channel.invokeMethod('shieldsUpdate');
   Future<void> shieldsStatus() => _channel.invokeMethod('shieldsStatus');
+
+  /// What Shields would do with a request (self-test), as JSON text.
+  Future<String> shieldsCheck(String url, String source, String type) async =>
+      await _channel.invokeMethod<String>('shieldsCheck', {
+        'url': url,
+        'source': source,
+        'type': type,
+      }) ??
+      '';
 
   Future<void> downloadCancel(int id) =>
       _channel.invokeMethod('downloadCancel', {'id': id});

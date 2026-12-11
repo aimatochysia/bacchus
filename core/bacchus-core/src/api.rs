@@ -422,6 +422,13 @@ fn dispatch(method: &str, a: &Value) -> R {
                 .map(|l| login_json(l, true))
                 .collect::<Vec<_>>()))
         }),
+        "vault.findDomain" => with_vault(|v, _| {
+            Ok(json!(v
+                .find_for_domain(s(a, "domain")?)
+                .into_iter()
+                .map(|l| login_json(l, true))
+                .collect::<Vec<_>>()))
+        }),
         "vault.add" => with_vault(|v, p| {
             let id = v.add(new_login(a)?);
             save_vault(v, p)?;

@@ -64,6 +64,8 @@ class BrowserChannel(
     private class Tab(val id: Int, val private: Boolean, val session: GeckoSession) {
         var url: String? = null
         var input: InputConnection? = null
+        /** Caret when a backspace swipe started (-1 = unknown). */
+        var sweepCaret = -1
 
         /** Restored tab not opened yet: its saved state, applied on first use. */
         var pendingState: String? = null
@@ -339,7 +341,9 @@ class BrowserChannel(
         Autocomplete.LoginEntry.Builder()
             .guid(m["id"]?.toString())
             .origin(m["origin"] as? String ?: "")
-            .formActionOrigin(m["origin"] as? String ?: "")
+            // Empty matches any form action (a login form often posts to
+            // another host, e.g. accounts.example.com).
+            .formActionOrigin("")
             .username(m["username"] as? String ?: "")
             .password(m["password"] as? String ?: "")
             .build()
@@ -451,7 +455,33 @@ class BrowserChannel(
                 if (!tab.private) emit(tab, "onSessionState", sessionState.toString())
             }
         }
+        // What Gecko's own tracking protection blocks, with its category,
+        // in the log (BacchusBlocked) so a wrongly blocked site can be traced.
+        s.contentBlockingDelegate = object : org.mozilla.geckoview.ContentBlocking.Delegate {
+            override fun onContentBlocked(session: GeckoSession, event: org.mozilla.geckoview.ContentBlocking.BlockEvent) {
+                android.util.Log.i(
+                    "BacchusBlocked",
+                    "${event.uri.take(120)} anti=${event.antiTrackingCategory} safe=${event.safeBrowsingCategory} " +
+                        "cookie=${event.cookieBehaviorCategory} blocking=${event.isBlocking}",
+                )
+            }
+        }
         s.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            // Gecko's own page for a failed load is kept; the reason is
+            // logged (category and code) so failures can be traced.
+            override fun onLoadError(
+                session: GeckoSession,
+                uri: String?,
+                error: org.mozilla.geckoview.WebRequestError,
+            ): GeckoResult<String>? {
+                android.util.Log.w(
+                    "BacchusLoad",
+                    "load error ${uri?.take(120)} category=${error.category} code=${error.code} ${error.message}",
+                )
+                emit(tab, "onLoadError", mapOf("url" to (uri ?: ""), "category" to error.category, "code" to error.code))
+                return null
+            }
+
             // The address actually shown: after redirects, the https upgrade,
             // query stripping, and same-document navigations (YouTube).
             override fun onLocationChange(
@@ -652,6 +682,8 @@ class BrowserChannel(
                 session: GeckoSession,
                 request: GeckoSession.PromptDelegate.AutocompleteRequest<Autocomplete.LoginSelectOption>,
             ): GeckoResult<PromptResponse> {
+                // Never fill in private tabs.
+                if (tab.private) return GeckoResult.fromValue(request.dismiss())
                 val answer = GeckoResult<PromptResponse>()
                 val options = request.options.map { mapOf("guid" to it.value.guid, "username" to it.value.username) }
                 channel.invokeMethod(
@@ -1012,9 +1044,9 @@ class BrowserChannel(
                 )
             }
             "setBuiltInKeyboard" -> { builtInKeyboard = call.argument<Boolean>("on") != false; result.success(physicalKeyboard()) }
-            "kbCommit", "kbDelete", "kbEnter" -> {
-                val tab = target(call)
-                val ic = tab?.input ?: tab?.session?.textInput?.onCreateInputConnection(EditorInfo())?.also { tab.input = it }
+            "kbCommit", "kbDelete", "kbEnter", "kbBefore", "kbSelectBack" -> {
+                val tab = target(call) ?: return result.success(false)
+                val ic = tab.input ?: tab.session.textInput.onCreateInputConnection(EditorInfo())?.also { tab.input = it }
                 if (ic == null) return result.success(false)
                 // Gecko's input connection only takes calls on its own thread:
                 // once the page view has had focus, Android moves it to a
@@ -1025,9 +1057,21 @@ class BrowserChannel(
                 val text = call.argument<String>("text") ?: ""
                 val method = call.method
                 icThread.post {
-                    val ok = try {
+                    val ok: Any = try {
                         when (method) {
                             "kbCommit" -> ic.commitText(text, 1)
+                            // Backspace swipe: read the text before the caret
+                            // once, then select back from that caret.
+                            "kbBefore" -> {
+                                val ex = ic.getExtractedText(android.view.inputmethod.ExtractedTextRequest(), 0)
+                                tab.sweepCaret = ex?.let { it.startOffset + maxOf(it.selectionStart, it.selectionEnd) } ?: -1
+                                ic.getTextBeforeCursor(1000, 0)?.toString() ?: ""
+                            }
+                            "kbSelectBack" -> {
+                                val caret = tab.sweepCaret
+                                val chars = call.argument<Int>("chars") ?: 0
+                                caret >= 0 && ic.setSelection(caret, maxOf(0, caret - chars))
+                            }
                             "kbDelete" -> {
                                 val sel = ic.getSelectedText(0)
                                 if (!sel.isNullOrEmpty()) ic.commitText("", 1) else ic.deleteSurroundingTextInCodePoints(1, 0)
@@ -1039,7 +1083,7 @@ class BrowserChannel(
                         }
                     } catch (e: Exception) {
                         android.util.Log.w("BacchusKeyboard", "$method failed", e)
-                        false
+                        if (method == "kbBefore") "" else false
                     }
                     main.post { result.success(ok) }
                 }
@@ -1052,6 +1096,11 @@ class BrowserChannel(
             "darkStatus" -> { dark.requestStatus(); result.success(null) }
             "shieldsUpdate" -> { shields.update(); result.success(null) }
             "shieldsStatus" -> { shields.requestStatus(); result.success(null) }
+            "shieldsCheck" -> shields.check(
+                call.argument<String>("url") ?: "",
+                call.argument<String>("source") ?: "",
+                call.argument<String>("type") ?: "script",
+            ) { json -> main.post { result.success(json) } }
             "deviceInfo" -> result.success(
                 mapOf(
                     "android" to Build.VERSION.RELEASE,

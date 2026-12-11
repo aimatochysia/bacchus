@@ -111,9 +111,27 @@ class Shields private constructor(private val runtime: GeckoRuntime) {
             ?: onStatus(mapOf("ready" to false, "errors" to mapOf("port" to (error ?: "extension not connected yet"))))
     }
 
+    private val checks = mutableMapOf<Int, (String) -> Unit>()
+    private var nextCheck = 1
+
+    /** What Shields would do with this request (for the self-test): JSON. */
+    fun check(url: String, source: String, type: String, answer: (String) -> Unit) {
+        val p = port ?: return answer("{\"error\":\"not connected\"}")
+        val id = nextCheck++
+        checks[id] = answer
+        p.postMessage(
+            JSONObject().put("type", "check").put("id", id).put("url", url)
+                .put("source", source).put("requestType", type),
+        )
+    }
+
     private val portDelegate = object : WebExtension.PortDelegate {
         override fun onPortMessage(message: Any, port: WebExtension.Port) {
             val m = message as? JSONObject ?: return
+            if (m.optString("type") == "check") {
+                checks.remove(m.optInt("id"))?.invoke(m.toString())
+                return
+            }
             if (m.optString("type") == "status") {
                 @Suppress("UNCHECKED_CAST")
                 onStatus(toKotlin(m) as Map<String, Any?>)

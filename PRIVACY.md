@@ -49,6 +49,11 @@ Cloudflare's (challenges.cloudflare.com), Google reCAPTCHA (only its /recaptcha/
 google.com and gstatic.com, and recaptcha.net) and hCaptcha. Sites put these in front of forms
 and pages, and Firefox lets them through the same way. On a site where you relax fingerprinting protection, that check is relaxed too.
 
+The engine's strict tracking protection runs without Disconnect's "Content" list, as in Firefox's
+strict mode. That list includes public CDNs like cdnjs and jsDelivr, which many sites load icon
+fonts and scripts from, so blocking them broke those sites. Trackers served from such CDNs are
+still blocked by Shields (EasyPrivacy and the uBlock lists).
+
 Copying a link or a page address (long-press menu, or the menu's "Copy clean address") takes out the same tracking tags that Bacchus removes before loading a page, like `utm_*`, `fbclid` and `gclid`, so a shared link doesn't carry them on.
 
 ## Connections Bacchus makes on its own

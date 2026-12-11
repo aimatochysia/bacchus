@@ -1,40 +1,96 @@
-name: GeckoView update check
+name: GeckoView update
 
-# GeckoView carries Firefox's security fixes, so Bacchus should follow its
-# releases closely (docs/PLAN.md, M5). Once a week this compares the version in
-# app/android/app/build.gradle.kts with the newest release on Mozilla's maven
-# and opens an issue when there is a newer one.
+# GeckoView carries Firefox's security fixes, so Bacchus follows its releases
+# within days (docs/PLAN.md, M5). Every day this compares the version in
+# app/android/app/build.gradle.kts with the newest release on Mozilla's maven.
+# When there is a newer one it pushes a branch with the bump, opens a pull
+# request and starts CI and the emulator smoke test on it. Merging (and the
+# release) stays a person's call once both pass.
+#
+# Needs "Allow GitHub Actions to create and approve pull requests" in the
+# repository's Settings > Actions > General. Without it the job falls back
+# to opening an issue.
 
 on:
   schedule:
-    - cron: "17 6 * * 1"
+    - cron: "17 6 * * *"
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
   issues: write
+  actions: write
+
+concurrency:
+  group: geckoview-update
+  cancel-in-progress: false
 
 jobs:
-  check:
+  update:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - name: Compare versions
-        env:
-          GH_TOKEN: ${{ github.token }}
+        id: v
         run: |
           current=$(grep -o 'org.mozilla.geckoview:geckoview:[0-9.]*' app/android/app/build.gradle.kts | cut -d: -f3)
+          # Same major only: a new major can need SDK or API changes.
+          major=${current%%.*}
           latest=$(curl -fsSL https://maven.mozilla.org/maven2/org/mozilla/geckoview/geckoview/maven-metadata.xml \
             | grep -o '<version>[0-9.]*</version>' | sed 's/<[^>]*>//g' | sort -V | tail -n1)
-          echo "current $current, latest $latest"
+          newest_same=$(curl -fsSL https://maven.mozilla.org/maven2/org/mozilla/geckoview/geckoview/maven-metadata.xml \
+            | grep -o '<version>[0-9.]*</version>' | sed 's/<[^>]*>//g' | grep "^$major\." | sort -V | tail -n1)
+          echo "current $current, newest $major.x $newest_same, latest $latest"
           if [ -z "$current" ] || [ -z "$latest" ]; then echo "::error::could not read versions"; exit 1; fi
-          if [ "$current" = "$latest" ] || [ "$(printf '%s\n%s\n' "$current" "$latest" | sort -V | tail -n1)" = "$current" ]; then
-            echo "Up to date"; exit 0
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          target=$newest_same
+          if [ "$target" != "$current" ] && [ "$(printf '%s\n%s\n' "$current" "$target" | sort -V | tail -n1)" = "$target" ]; then
+            echo "target=$target" >> "$GITHUB_OUTPUT"
           fi
-          title="Update GeckoView to $latest"
-          if gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number' | grep -q .; then
-            echo "Issue already open"; exit 0
+          if [ "${latest%%.*}" != "$major" ]; then echo "major=$latest" >> "$GITHUB_OUTPUT"; fi
+      - name: Open a pull request with the update
+        if: steps.v.outputs.target != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT: ${{ steps.v.outputs.current }}
+          TARGET: ${{ steps.v.outputs.target }}
+        run: |
+          branch="geckoview/$TARGET"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "Branch $branch already exists"; exit 0
           fi
-          gh issue create --title "$title" --body "GeckoView $latest is out (Bacchus uses $current). GeckoView releases include Firefox security fixes.
+          sed -i "s/org.mozilla.geckoview:geckoview:$CURRENT/org.mozilla.geckoview:geckoview:$TARGET/" app/android/app/build.gradle.kts
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "Update GeckoView to $TARGET"
+          git push origin "$branch"
+          body="GeckoView $TARGET is out (Bacchus uses $CURRENT). GeckoView releases carry Firefox's security fixes.
 
-          To update: change the version in \`app/android/app/build.gradle.kts\`, check CI, install the dev APK and run the privacy self-test, then run the Release workflow."
+          This PR was opened by the daily update check. CI and the emulator smoke test start on it automatically. Merge once both pass and the smoke report shows only app_lock failing, then run the Release workflow."
+          if ! url=$(gh pr create --base main --head "$branch" --title "Update GeckoView to $TARGET" --body "$body"); then
+            echo "::warning::could not open a pull request (allow Actions to create pull requests in Settings > Actions > General); opening an issue instead"
+            title="Update GeckoView to $TARGET"
+            gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number' | grep -q . \
+              || gh issue create --title "$title" --body "$body (Branch \`$branch\` has the change.)"
+          else
+            echo "Opened $url"
+            # Close the issues older checks opened for earlier versions.
+            gh issue list --state open --search "\"Update GeckoView to\" in:title" --json number --jq '.[].number' \
+              | while read -r n; do gh issue close "$n" --comment "Superseded by $url." || true; done
+          fi
+          # Pushes and PRs made with this job's token don't start other
+          # workflows, so start CI and the smoke test on the branch directly.
+          gh workflow run ci.yml --ref "$branch"
+          gh workflow run smoke.yml --ref "$branch"
+      - name: Flag a new major version
+        if: steps.v.outputs.major != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAJOR: ${{ steps.v.outputs.major }}
+        run: |
+          title="GeckoView ${MAJOR%%.*} is out"
+          gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number' | grep -q . && exit 0
+          gh issue create --title "$title" --body "GeckoView $MAJOR is a new major version. It can need SDK or API changes, so it isn't updated automatically. Same-major security updates keep coming as pull requests."
