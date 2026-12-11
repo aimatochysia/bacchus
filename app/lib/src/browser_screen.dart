@@ -1537,7 +1537,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
       final before = await _browser.kbBefore();
       final sel = await _browser.kbSelectBack(wordsBack(before, 1));
       await _browser.kbDelete();
-      for (var i = 0; i < 20 && t.label != 'typed:bacchus '; i++) {
+      // The page's title drops the trailing space.
+      for (var i = 0; i < 20 && t.label != 'typed:bacchus'; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 250));
       }
       log('sweep before="$before" select=$sel title="${t.label}"');
@@ -1557,11 +1558,16 @@ class _BrowserScreenState extends State<BrowserScreen> {
         'data:text/html,<title>icons</title><link rel=stylesheet '
         'href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css">'
         '<i class="fa fa-reply" style="font-size:40px"></i><script>'
-        'addEventListener("load",()=>setTimeout(()=>{'
-        'const f=[...document.fonts].map(x=>x.family%2B"="%2Bx.status).join(",");'
-        'document.fonts.load("40px FontAwesome").then(r=>{document.title='
-        '"icons:"%2Br.length%2B":"%2Bdocument.fonts.check("40px FontAwesome")%2B":"%2Bf})'
-        '.catch(e=>{document.title="icons:error:"%2Be});},500))</script>',
+        'const B="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/";'
+        'addEventListener("load",async()=>{const r=[];'
+        'r.push("sheets="%2Bdocument.styleSheets.length);'
+        'try{r.push("rules="%2Bdocument.styleSheets[0].cssRules.length)}catch(e){r.push("rules="%2Be.name)}'
+        'r.push("faces="%2B[...document.fonts].map(x=>x.family%2B"/"%2Bx.status).join("|"));'
+        'try{const c=await fetch(B%2B"css/font-awesome.min.css");r.push("css="%2Bc.status)}catch(e){r.push("css="%2Be)}'
+        'try{const f=new FontFace("T","url("%2BB%2B"fonts/fontawesome-webfont.woff2?v=4.7.0)");'
+        'await f.load();r.push("face=loaded")}catch(e){r.push("face="%2Be.name%2B":"%2Be.message)}'
+        'r.push("check="%2Bdocument.fonts.check("40px FontAwesome"));'
+        'document.title="icons:"%2Br.join(" ")})</script>',
       );
       for (var i = 0; i < 60 && !t.label.startsWith('icons:'); i++) {
         await Future<void>.delayed(const Duration(milliseconds: 250));
