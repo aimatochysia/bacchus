@@ -19,6 +19,8 @@ class RustKeyboard extends StatefulWidget {
     required this.onDelete,
     required this.onSubmit,
     required this.onHide,
+    this.onSweep,
+    this.onSweepEnd,
   });
   final NativeCore core;
   final ValueChanged<String> onInsert;
@@ -26,12 +28,41 @@ class RustKeyboard extends StatefulWidget {
   final VoidCallback onSubmit;
   final VoidCallback onHide;
 
+  /// Backspace swipe (as in Gboard): while dragging left from backspace,
+  /// [onSweep] gets how many words before the caret to select (0 = none).
+  /// [onSweepEnd] gets the count on release: delete the selection when it is
+  /// above 0, otherwise just drop the selection.
+  final ValueChanged<int>? onSweep;
+  final ValueChanged<int>? onSweepEnd;
+
   @override
   State<RustKeyboard> createState() => _RustKeyboardState();
 }
 
 class _RustKeyboardState extends State<RustKeyboard> {
   Map<String, dynamic> _layout = const {};
+  double _sweepDx = 0;
+  int _sweepWords = 0;
+
+  /// Pixels of leftward drag per extra word.
+  static const _sweepStep = 28.0;
+
+  void _sweepUpdate(double dx) {
+    _sweepDx += dx;
+    final words = (-_sweepDx / _sweepStep).floor().clamp(0, 999);
+    if (words != _sweepWords) {
+      _sweepWords = words;
+      HapticFeedback.selectionClick();
+      widget.onSweep?.call(words);
+    }
+  }
+
+  void _sweepEnd() {
+    final words = _sweepWords;
+    _sweepDx = 0;
+    _sweepWords = 0;
+    widget.onSweepEnd?.call(words);
+  }
 
   @override
   void initState() {
@@ -91,10 +122,31 @@ class _RustKeyboardState extends State<RustKeyboard> {
                 ? scheme.secondaryContainer
                 : scheme.surfaceContainerHighest,
             borderRadius: BorderRadius.circular(6),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(6),
-              onTap: () => _press(r, c),
-              child: SizedBox(height: 44, child: Center(child: label)),
+            child: GestureDetector(
+              // Swipe left from backspace to select words, release to delete.
+              onHorizontalDragStart:
+                  kind == 'backspace' && widget.onSweep != null
+                  ? (_) {
+                      _sweepDx = 0;
+                      _sweepWords = 0;
+                    }
+                  : null,
+              onHorizontalDragUpdate:
+                  kind == 'backspace' && widget.onSweep != null
+                  ? (d) => _sweepUpdate(d.delta.dx)
+                  : null,
+              onHorizontalDragEnd: kind == 'backspace' && widget.onSweep != null
+                  ? (_) => _sweepEnd()
+                  : null,
+              onHorizontalDragCancel:
+                  kind == 'backspace' && widget.onSweep != null
+                  ? _sweepEnd
+                  : null,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(6),
+                onTap: () => _press(r, c),
+                child: SizedBox(height: 44, child: Center(child: label)),
+              ),
             ),
           ),
         ),
@@ -180,4 +232,50 @@ void editController(
       );
     }
   }
+}
+
+/// Selects all of [c]'s text when [f] gains focus, so the first tap or a
+/// shortcut into the field puts the whole address up for replacing. Later
+/// taps while the field has focus are left to Flutter, which places the
+/// caret there (or selects a word on a long press), so text can be added in
+/// the middle. Selecting on every tap made the address impossible to edit.
+void selectAllOnFocus(FocusNode f, TextEditingController c) {
+  f.addListener(() {
+    if (!f.hasFocus) return;
+    // After the frame, so the gaining tap's own caret placement is replaced.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (f.hasFocus) {
+        c.selection = TextSelection(baseOffset: 0, extentOffset: c.text.length);
+      }
+    });
+  });
+}
+
+bool _separator(int unit) =>
+    ' \t\n/.?&=#:;,-_+@~|\\()[]{}<>"\''.codeUnits.contains(unit);
+
+/// How many UTF-16 units at the end of [before] make up its last [words]
+/// words: each word is a run of separators (spaces, or URL punctuation such
+/// as / . ? & =) plus the run of other characters before it, so a swipe in
+/// "example.com/path" takes "path", then "com/", then "example.".
+int wordsBack(String before, int words) {
+  var i = before.length;
+  for (var n = 0; n < words && i > 0; n++) {
+    while (i > 0 && _separator(before.codeUnitAt(i - 1))) {
+      i--;
+    }
+    while (i > 0 && !_separator(before.codeUnitAt(i - 1))) {
+      i--;
+    }
+  }
+  return before.length - i;
+}
+
+/// Selects the last [words] words before the caret of [c] (the anchor is
+/// the caret, as when the sweep started). 0 collapses back to the caret.
+void sweepController(TextEditingController c, int caret, int words) {
+  final t = c.text;
+  final at = caret.clamp(0, t.length);
+  final n = wordsBack(t.substring(0, at), words);
+  c.selection = TextSelection(baseOffset: at, extentOffset: at - n);
 }

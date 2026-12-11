@@ -64,6 +64,8 @@ class BrowserChannel(
     private class Tab(val id: Int, val private: Boolean, val session: GeckoSession) {
         var url: String? = null
         var input: InputConnection? = null
+        /** Caret when a backspace swipe started (-1 = unknown). */
+        var sweepCaret = -1
 
         /** Restored tab not opened yet: its saved state, applied on first use. */
         var pendingState: String? = null
@@ -1012,7 +1014,7 @@ class BrowserChannel(
                 )
             }
             "setBuiltInKeyboard" -> { builtInKeyboard = call.argument<Boolean>("on") != false; result.success(physicalKeyboard()) }
-            "kbCommit", "kbDelete", "kbEnter" -> {
+            "kbCommit", "kbDelete", "kbEnter", "kbBefore", "kbSelectBack" -> {
                 val tab = target(call)
                 val ic = tab?.input ?: tab?.session?.textInput?.onCreateInputConnection(EditorInfo())?.also { tab.input = it }
                 if (ic == null) return result.success(false)
@@ -1025,9 +1027,21 @@ class BrowserChannel(
                 val text = call.argument<String>("text") ?: ""
                 val method = call.method
                 icThread.post {
-                    val ok = try {
+                    val ok: Any = try {
                         when (method) {
                             "kbCommit" -> ic.commitText(text, 1)
+                            // Backspace swipe: read the text before the caret
+                            // once, then select back from that caret.
+                            "kbBefore" -> {
+                                val ex = ic.getExtractedText(android.view.inputmethod.ExtractedTextRequest(), 0)
+                                tab.sweepCaret = ex?.let { it.startOffset + maxOf(it.selectionStart, it.selectionEnd) } ?: -1
+                                ic.getTextBeforeCursor(1000, 0)?.toString() ?: ""
+                            }
+                            "kbSelectBack" -> {
+                                val caret = tab.sweepCaret
+                                val chars = call.argument<Int>("chars") ?: 0
+                                caret >= 0 && ic.setSelection(caret, maxOf(0, caret - chars))
+                            }
                             "kbDelete" -> {
                                 val sel = ic.getSelectedText(0)
                                 if (!sel.isNullOrEmpty()) ic.commitText("", 1) else ic.deleteSurroundingTextInCodePoints(1, 0)
@@ -1039,7 +1053,7 @@ class BrowserChannel(
                         }
                     } catch (e: Exception) {
                         android.util.Log.w("BacchusKeyboard", "$method failed", e)
-                        false
+                        if (method == "kbBefore") "" else false
                     }
                     main.post { result.success(ok) }
                 }

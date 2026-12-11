@@ -531,6 +531,19 @@ class BrowserController extends ChangeNotifier {
       false;
   Future<void> kbDelete() =>
       _channel.invokeMethod('kbDelete', {'tab': _activeId});
+
+  /// Text before the caret in the page's focused input (up to 1000 units).
+  Future<String> kbBefore() async =>
+      await _channel.invokeMethod<String>('kbBefore', {'tab': _activeId}) ?? '';
+
+  /// Selects [chars] UTF-16 units before where the caret was when
+  /// [kbBefore] was read; 0 puts the caret back. kbDelete then deletes it.
+  Future<bool> kbSelectBack(int chars) async =>
+      await _channel.invokeMethod<bool>('kbSelectBack', {
+        'tab': _activeId,
+        'chars': chars,
+      }) ??
+      false;
   Future<void> kbEnter() =>
       _channel.invokeMethod('kbEnter', {'tab': _activeId});
 

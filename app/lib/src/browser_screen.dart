@@ -218,6 +218,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     // Also turns a left-over uBlock Origin off when Shields is chosen.
     _setBlockingEngine(_settings.blockingEngine, save: false);
     _syncKeyboard();
+    selectAllOnFocus(_addressFocus, _address);
     _addressFocus.addListener(() {
       if (_addressFocus.hasFocus) {
         _syncKeyboard();
@@ -491,6 +492,48 @@ class _BrowserScreenState extends State<BrowserScreen> {
   final _findFocus = FocusNode();
   FindResult? _found;
   int? _findTab;
+
+  // Backspace swipe: where the caret was when it started, and (for a page)
+  // the text before it, read once.
+  int? _sweepCaret;
+  String? _sweepBefore;
+  Future<String>? _sweepRead;
+
+  Future<void> _onSweep(int words) async {
+    if (_addressFocus.hasFocus) {
+      final sel = _address.selection;
+      _sweepCaret ??= sel.isValid ? sel.end : _address.text.length;
+      sweepController(_address, _sweepCaret!, words);
+      return;
+    }
+    _sweepRead ??= _browser.kbBefore();
+    final before = _sweepBefore ??= await _sweepRead!;
+    await _browser.kbSelectBack(wordsBack(before, words));
+  }
+
+  Future<void> _onSweepEnd(int words) async {
+    if (_addressFocus.hasFocus) {
+      final caret = _sweepCaret;
+      _sweepCaret = null;
+      if (caret == null) return;
+      if (words > 0) {
+        editController(_address, delete: true);
+      } else {
+        sweepController(_address, caret, 0);
+      }
+      return;
+    }
+    final read = _sweepRead;
+    _sweepRead = null;
+    _sweepBefore = null;
+    if (read == null) return;
+    await read;
+    if (words > 0) {
+      await _browser.kbDelete();
+    } else {
+      await _browser.kbSelectBack(0);
+    }
+  }
 
   void _openFind() {
     if (_browser.active == null) return;
@@ -1486,8 +1529,46 @@ class _BrowserScreenState extends State<BrowserScreen> {
         await Future<void>.delayed(const Duration(milliseconds: 250));
       }
       log('typing commit=$ok title=${t.label}');
+      // Backspace swipe on a page: add a word, select it back, delete it.
+      await _browser.kbCommit(' two');
+      for (var i = 0; i < 20 && t.label != 'typed:bacchus two'; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
+      final before = await _browser.kbBefore();
+      final sel = await _browser.kbSelectBack(wordsBack(before, 1));
+      await _browser.kbDelete();
+      for (var i = 0; i < 20 && t.label != 'typed:bacchus '; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
+      log('sweep before="$before" select=$sel title="${t.label}"');
     } on Object catch (e) {
       log('typing error $e');
+    }
+    await _iconFontCheck(log);
+  }
+
+  /// Icon fonts (Font Awesome from a CDN): logs whether the page could use
+  /// the downloaded font, for hael's "icons missing" report.
+  Future<void> _iconFontCheck(void Function(String) log) async {
+    try {
+      final t = _browser.active;
+      if (t == null) return;
+      await _browser.load(
+        'data:text/html,<title>icons</title><link rel=stylesheet '
+        'href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css">'
+        '<i class="fa fa-reply" style="font-size:40px"></i><script>'
+        'addEventListener("load",()=>setTimeout(()=>{'
+        'const f=[...document.fonts].map(x=>x.family%2B"="%2Bx.status).join(",");'
+        'document.fonts.load("40px FontAwesome").then(r=>{document.title='
+        '"icons:"%2Br.length%2B":"%2Bdocument.fonts.check("40px FontAwesome")%2B":"%2Bf})'
+        '.catch(e=>{document.title="icons:error:"%2Be});},500))</script>',
+      );
+      for (var i = 0; i < 60 && !t.label.startsWith('icons:'); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
+      log('iconfont title=${t.label}');
+    } on Object catch (e) {
+      log('iconfont error $e');
     }
   }
 
@@ -2914,6 +2995,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
                 onDelete: () => _addressFocus.hasFocus
                     ? editController(_address, delete: true)
                     : _browser.kbDelete(),
+                onSweep: _onSweep,
+                onSweepEnd: _onSweepEnd,
                 onSubmit: () {
                   if (_addressFocus.hasFocus) {
                     _submit(_address.text);
@@ -3107,10 +3190,8 @@ class _Toolbar extends StatelessWidget {
                 ),
               ),
               onSubmitted: onSubmit,
-              onTap: () => address.selection = TextSelection(
-                baseOffset: 0,
-                extentOffset: address.text.length,
-              ),
+              // Select-all on focus is in selectAllOnFocus; a tap while
+              // focused places the caret.
             ),
           ),
           IconButton(

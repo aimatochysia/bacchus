@@ -203,6 +203,13 @@ if [ "$ok" = 1 ]; then
     if ! grep -qx "typing commit=true title=typed:bacchus" smoke/tabs.txt; then
       ok=0; echo "::error::built-in keyboard: text typed into a page input did not arrive"
     fi
+    grep -E "^(sweep|iconfont) " smoke/tabs.txt || true
+    if ! grep -qx 'sweep before="bacchus two" select=true title="typed:bacchus "' smoke/tabs.txt; then
+      ok=0; echo "::error::built-in keyboard: backspace swipe did not select and delete the last word in a page input"
+    fi
+    if ! grep -qE "^iconfont title=icons:1:true" smoke/tabs.txt; then
+      echo "::warning::icon fonts: Font Awesome from cdnjs did not load on a page"
+    fi
     if ! grep -qx "look secure normal=false private=true after=false" smoke/tabs.txt; then
       ok=0; echo "::error::private look: a private tab in front must block screenshots, and only then"
     fi
