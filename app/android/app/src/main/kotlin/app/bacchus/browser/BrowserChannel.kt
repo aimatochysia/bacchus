@@ -1015,8 +1015,8 @@ class BrowserChannel(
             }
             "setBuiltInKeyboard" -> { builtInKeyboard = call.argument<Boolean>("on") != false; result.success(physicalKeyboard()) }
             "kbCommit", "kbDelete", "kbEnter", "kbBefore", "kbSelectBack" -> {
-                val tab = target(call)
-                val ic = tab?.input ?: tab?.session?.textInput?.onCreateInputConnection(EditorInfo())?.also { tab.input = it }
+                val tab = target(call) ?: return result.success(false)
+                val ic = tab.input ?: tab.session.textInput.onCreateInputConnection(EditorInfo())?.also { tab.input = it }
                 if (ic == null) return result.success(false)
                 // Gecko's input connection only takes calls on its own thread:
                 // once the page view has had focus, Android moves it to a
