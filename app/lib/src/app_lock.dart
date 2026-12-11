@@ -20,8 +20,16 @@ class AppLock extends ChangeNotifier {
   final NativeCore? _core;
 
   bool locked = false;
-  int _failures = 0;
-  DateTime? _blockedUntil;
+  // Persisted in settings, so killing the app doesn't reset them.
+  int get _failures => _settings.appPinFailures;
+  set _failures(int v) => _settings.appPinFailures = v;
+  DateTime? get _blockedUntil {
+    final ms = _settings.appPinBlockedUntil;
+    return ms == 0 ? null : DateTime.fromMillisecondsSinceEpoch(ms);
+  }
+
+  set _blockedUntil(DateTime? t) =>
+      _settings.appPinBlockedUntil = t?.millisecondsSinceEpoch ?? 0;
   DateTime? _backgroundAt;
 
   bool get enabled => _settings.appLock && hasPin;
@@ -62,7 +70,8 @@ class AppLock extends ChangeNotifier {
       _failures++;
       if (_failures >= 5) {
         _blockedUntil = DateTime.now().add(
-          Duration(seconds: 30 * pow(2, _failures - 5).toInt()),
+          // Capped at a day so the number can't overflow.
+          Duration(seconds: 30 * pow(2, min(_failures - 5, 12)).toInt()),
         );
       }
       notifyListeners();

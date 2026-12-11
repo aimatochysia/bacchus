@@ -28,6 +28,10 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
 }
 
 fn derive(pin: &[u8], salt: &[u8], m: u32, t: u32) -> Option<Zeroizing<[u8; 32]>> {
+    // A tampered stored hash must not make checking a PIN hang the app.
+    if m > crate::KdfParams::MAX.m_kib || t > crate::KdfParams::MAX.t {
+        return None;
+    }
     let params = Params::new(m, t, 1, Some(32)).ok()?;
     let mut out = Zeroizing::new([0u8; 32]);
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)

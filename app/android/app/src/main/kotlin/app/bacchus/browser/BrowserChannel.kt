@@ -341,7 +341,9 @@ class BrowserChannel(
         Autocomplete.LoginEntry.Builder()
             .guid(m["id"]?.toString())
             .origin(m["origin"] as? String ?: "")
-            .formActionOrigin(m["origin"] as? String ?: "")
+            // Empty matches any form action (a login form often posts to
+            // another host, e.g. accounts.example.com).
+            .formActionOrigin("")
             .username(m["username"] as? String ?: "")
             .password(m["password"] as? String ?: "")
             .build()
@@ -654,6 +656,8 @@ class BrowserChannel(
                 session: GeckoSession,
                 request: GeckoSession.PromptDelegate.AutocompleteRequest<Autocomplete.LoginSelectOption>,
             ): GeckoResult<PromptResponse> {
+                // Never fill in private tabs.
+                if (tab.private) return GeckoResult.fromValue(request.dismiss())
                 val answer = GeckoResult<PromptResponse>()
                 val options = request.options.map { mapOf("guid" to it.value.guid, "username" to it.value.username) }
                 channel.invokeMethod(

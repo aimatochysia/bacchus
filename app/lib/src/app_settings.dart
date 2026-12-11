@@ -322,6 +322,15 @@ class AppSettings extends ChangeNotifier {
   set appLock(bool v) => _set('app_lock', '$v');
   String get appPinHash => _get('app_pin') ?? '';
   set appPinHash(String v) => _set('app_pin', v.isEmpty ? null : v);
+
+  /// Wrong PIN tries in a row and when the wait after them ends (ms since
+  /// epoch), kept here so swiping the app away doesn't reset the wait.
+  int get appPinFailures => int.tryParse(_get('app_pin_failures') ?? '') ?? 0;
+  set appPinFailures(int v) => _set('app_pin_failures', v == 0 ? null : '$v');
+  int get appPinBlockedUntil =>
+      int.tryParse(_get('app_pin_blocked_until') ?? '') ?? 0;
+  set appPinBlockedUntil(int v) =>
+      _set('app_pin_blocked_until', v == 0 ? null : '$v');
   bool get appLockFingerprint => _bool('app_lock_fingerprint', true);
   set appLockFingerprint(bool v) => _set('app_lock_fingerprint', '$v');
 

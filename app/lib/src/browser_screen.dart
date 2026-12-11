@@ -1677,13 +1677,18 @@ class _BrowserScreenState extends State<BrowserScreen> {
   Future<List<Map<String, Object?>>> _loginFetch(String domain) async {
     final v = widget.vault;
     if (v == null || !v.exists) return const [];
-    final origin = domain.contains('://') ? domain : 'https://$domain';
+    // Never fill in private tabs (PLAN 3.4). The engine doesn't say which
+    // tab asks, so nothing is handed out while a private tab is in front;
+    // a pick is refused for private tabs on the native side too.
+    if (_browser.active?.private ?? false) return const [];
     if (!v.unlocked) {
-      _offerUnlock(origin);
+      _offerUnlock(domain);
       return const [];
     }
+    // The engine asks by domain ("example.com"), so logins saved on
+    // www. or accounts. are found too; it keeps those that fit the page.
     return [
-      for (final l in v.find(origin))
+      for (final l in v.findDomain(domain))
         {
           'id': l.id,
           'origin': l.origin,
@@ -1694,9 +1699,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
   }
 
   DateTime? _unlockOffered;
-  void _offerUnlock(String origin) {
+  void _offerUnlock(String domain) {
     final v = widget.vault;
-    if (v == null || v.find(origin).isNotEmpty) return;
+    if (v == null || v.unlocked) return;
     final last = _unlockOffered;
     if (last != null &&
         DateTime.now().difference(last) < const Duration(seconds: 30)) {
@@ -1740,7 +1745,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
                       ? o['username'] as String
                       : '(no username)',
                 ),
-                onTap: () => Navigator.pop(c, o['guid']?.toString()),
+                onTap: () {
+                  widget.vault?.markUsed();
+                  Navigator.pop(c, o['guid']?.toString());
+                },
               ),
           ],
         ),

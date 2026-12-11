@@ -79,6 +79,9 @@ object BacchusRuntime {
         "network.IDN_show_punycode" to "true",
         "browser.send_pings" to "false",
         "beacon.enabled" to "false",
+        // Saved logins fill only when picked (onLoginSelect), never on
+        // page load without a tap.
+        "signon.autofillForms" to "false",
         // On-device translation (Firefox's translator). Models are fetched
         // from Mozilla only when a language is first translated.
         "browser.translations.enable" to "true",

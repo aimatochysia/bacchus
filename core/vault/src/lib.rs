@@ -80,7 +80,20 @@ impl KdfParams {
         p: 1,
     };
 
+    /// Highest costs accepted from a file. The header is not authenticated
+    /// before the key is derived, so a crafted import could otherwise ask
+    /// for terabytes of memory or billions of passes and crash or hang the
+    /// app. Far above anything Bacchus writes (64 MiB, 3 passes, 1 lane).
+    pub const MAX: KdfParams = KdfParams {
+        m_kib: 1024 * 1024,
+        t: 20,
+        p: 8,
+    };
+
     fn derive(&self, password: &[u8], salt: &[u8]) -> Result<Zeroizing<[u8; KEY_LEN]>, VaultError> {
+        if self.m_kib > Self::MAX.m_kib || self.t > Self::MAX.t || self.p > Self::MAX.p {
+            return Err(VaultError::BadKdfParams);
+        }
         let params = Params::new(self.m_kib, self.t, self.p, Some(KEY_LEN))
             .map_err(|_| VaultError::BadKdfParams)?;
         let mut out = Zeroizing::new([0u8; KEY_LEN]);
@@ -359,6 +372,33 @@ impl Vault {
             .collect()
     }
 
+    /// Logins for a site and its subdomains, as Gecko asks for them: by
+    /// domain ("example.com"), so a login saved on accounts.example.com or
+    /// www.example.com is found too. Gecko then picks the ones whose origin
+    /// fits the page. Accepts a bare domain or an origin.
+    pub fn find_for_domain(&self, domain: &str) -> Vec<&Login> {
+        let d = normalize_origin(domain);
+        let d = d.split_once("://").map(|(_, h)| h).unwrap_or(&d);
+        let d = d.rsplit_once(':').map(|(h, _)| h).unwrap_or(d);
+        let d = d.strip_prefix("www.").unwrap_or(d);
+        if d.is_empty() {
+            return Vec::new();
+        }
+        self.contents
+            .logins
+            .iter()
+            .filter(|l| {
+                let host = l
+                    .origin
+                    .split_once("://")
+                    .map(|(_, h)| h)
+                    .unwrap_or(&l.origin);
+                let host = host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host);
+                host == d || host.ends_with(&format!(".{d}"))
+            })
+            .collect()
+    }
+
     pub fn add(&mut self, new: NewLogin) -> u64 {
         let id = self.contents.next_id;
         self.contents.next_id += 1;
@@ -458,6 +498,30 @@ mod tests {
     }
 
     #[test]
+    fn rejects_huge_kdf_costs_from_a_file() {
+        let mut bytes = sample().to_bytes();
+        // m_kib at offset 5: ask for ~4 TiB.
+        bytes[5..9].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(
+            Vault::unlock(&bytes, b"correct horse").err(),
+            Some(VaultError::BadKdfParams)
+        );
+        let mut bytes = sample().to_bytes();
+        // t at offset 9: a billion passes.
+        bytes[9..13].copy_from_slice(&1_000_000_000u32.to_le_bytes());
+        assert_eq!(
+            Vault::unlock(&bytes, b"correct horse").err(),
+            Some(VaultError::BadKdfParams)
+        );
+        let mut bytes = sample().to_bytes();
+        bytes[13..17].copy_from_slice(&64u32.to_le_bytes());
+        assert_eq!(
+            Vault::unlock(&bytes, b"correct horse").err(),
+            Some(VaultError::BadKdfParams)
+        );
+    }
+
+    #[test]
     fn round_trip() {
         let v = sample();
         let bytes = v.to_bytes();
@@ -548,6 +612,24 @@ mod tests {
         v.remove(id).unwrap();
         assert_eq!(v.remove(id).err(), Some(VaultError::NotFound));
         assert_eq!(v.logins().len(), 1);
+        v.add(NewLogin {
+            origin: "http://other.org".into(),
+            username: "a".into(),
+            password: "b".into(),
+            notes: String::new(),
+        });
+        v.add(NewLogin {
+            origin: "https://accounts.other.org".into(),
+            username: "sub".into(),
+            password: "d".into(),
+            notes: String::new(),
+        });
+        assert_eq!(v.find_for_domain("other.org").len(), 2);
+        assert_eq!(v.find_for_domain("www.other.org").len(), 2);
+        assert_eq!(v.find_for_domain("https://other.org").len(), 2);
+        assert!(v.find_for_domain("notother.org").is_empty());
+        assert!(v.find_for_domain("org.evil").is_empty());
+        assert!(v.find_for_domain("").is_empty());
     }
 
     #[test]

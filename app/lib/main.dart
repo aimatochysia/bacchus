@@ -93,9 +93,10 @@ class _BacchusAppState extends State<BacchusApp> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
       widget.lock.onBackground();
+      widget.vault?.onBackground();
     } else if (state == AppLifecycleState.resumed) {
       widget.lock.onResume();
-      widget.vault?.lockIfIdle();
+      widget.vault?.onResume();
     }
   }
 

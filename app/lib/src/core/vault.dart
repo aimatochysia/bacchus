@@ -2,6 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import 'native.dart';
@@ -63,16 +65,47 @@ class VaultService extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _touch() => _lastUse = DateTime.now();
+  Timer? _idleTimer;
+  DateTime? _backgroundAt;
 
-  /// Locks if idle for longer than [autoLock]. Call on app resume.
+  /// Locks when the app has been in the background at least this long.
+  Duration backgroundLock = const Duration(minutes: 1);
+
+  void _touch() {
+    _lastUse = DateTime.now();
+    // Checked while the app is open too, not only on resume.
+    _idleTimer ??= Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => lockIfIdle(),
+    );
+  }
+
+  /// Counts as use (e.g. the user picked a login to fill). Autofill lookups
+  /// by the engine don't, or browsing would keep the vault open forever.
+  void markUsed() {
+    if (unlocked) _touch();
+  }
+
+  /// Locks if idle for longer than [autoLock], or if the app was in the
+  /// background for [backgroundLock] or more.
   void lockIfIdle() {
     final last = _lastUse;
-    if (unlocked &&
-        last != null &&
-        DateTime.now().difference(last) > autoLock) {
+    final bg = _backgroundAt;
+    final now = DateTime.now();
+    if (!unlocked) return;
+    if ((last != null && now.difference(last) > autoLock) ||
+        (bg != null && now.difference(bg) >= backgroundLock)) {
       lock();
     }
+  }
+
+  /// App went to the background.
+  void onBackground() => _backgroundAt = DateTime.now();
+
+  /// App came back.
+  void onResume() {
+    lockIfIdle();
+    _backgroundAt = null;
   }
 
   Future<void> create(String password) async {
@@ -94,6 +127,8 @@ class VaultService extends ChangeNotifier {
   }
 
   void lock() {
+    _idleTimer?.cancel();
+    _idleTimer = null;
     _core.call('vault.lock');
     refresh();
   }
@@ -115,10 +150,20 @@ class VaultService extends ChangeNotifier {
     );
   }
 
+  /// Logins for exactly this origin. A lookup, not use: the idle timer
+  /// keeps running.
   List<LoginItem> find(String origin) {
     if (!unlocked) return const [];
-    _touch();
     return (_core.call('vault.find', {'origin': origin}) as List)
+        .map((e) => LoginItem.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+  }
+
+  /// Logins for a domain and its subdomains (how the engine asks for them:
+  /// "example.com" also finds accounts.example.com). Not counted as use.
+  List<LoginItem> findDomain(String domain) {
+    if (!unlocked) return const [];
+    return (_core.call('vault.findDomain', {'domain': domain}) as List)
         .map((e) => LoginItem.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList();
   }
