@@ -1580,6 +1580,32 @@ class _BrowserScreenState extends State<BrowserScreen> {
       log('iconfont title=${t.label}');
       const css =
           'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css';
+      // Open the stylesheet as a page: a failure shows Gecko's error
+      // category and code in the log (BacchusLoad).
+      String? err;
+      final before = _browser.onEvent;
+      _browser.onEvent = (method, value) {
+        before?.call(method, value);
+        if (method == 'onLoadError' && value is Map) {
+          err = 'category=${value['category']} code=${value['code']}';
+        }
+      };
+      try {
+        await _browser.load(css);
+        for (
+          var i = 0;
+          i < 60 && err == null && (t.loading || t.url != css);
+          i++
+        ) {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        }
+        await Future<void>.delayed(const Duration(seconds: 2));
+      } finally {
+        _browser.onEvent = before;
+      }
+      log(
+        'iconfont direct url=${t.url} title=${t.label} error=${err ?? 'none'}',
+      );
       const font =
           'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/fonts/fontawesome-webfont.woff2?v=4.7.0';
       for (final (name, url, type) in [

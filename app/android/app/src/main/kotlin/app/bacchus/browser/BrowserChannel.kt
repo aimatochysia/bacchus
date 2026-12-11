@@ -456,6 +456,21 @@ class BrowserChannel(
             }
         }
         s.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            // Gecko's own page for a failed load is kept; the reason is
+            // logged (category and code) so failures can be traced.
+            override fun onLoadError(
+                session: GeckoSession,
+                uri: String?,
+                error: org.mozilla.geckoview.WebRequestError,
+            ): GeckoResult<String>? {
+                android.util.Log.w(
+                    "BacchusLoad",
+                    "load error ${uri?.take(120)} category=${error.category} code=${error.code} ${error.message}",
+                )
+                emit(tab, "onLoadError", mapOf("url" to (uri ?: ""), "category" to error.category, "code" to error.code))
+                return null
+            }
+
             // The address actually shown: after redirects, the https upgrade,
             // query stripping, and same-document navigations (YouTube).
             override fun onLocationChange(
