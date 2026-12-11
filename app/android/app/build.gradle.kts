@@ -101,7 +101,7 @@ flutter {
 dependencies {
     // Mozilla GeckoView (MPL-2.0), release channel. Bump promptly for security
     // fixes; see docs/PLAN.md section 2.1.
-    implementation("org.mozilla.geckoview:geckoview:161.0.20261118180411")
+    implementation("org.mozilla.geckoview:geckoview:161.0.20261130185826")
     // Fingerprint unlock for the app lock and the vault (Apache-2.0).
     implementation("androidx.biometric:biometric:1.1.0")
 }
