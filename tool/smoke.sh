@@ -204,6 +204,8 @@ if [ "$ok" = 1 ]; then
       ok=0; echo "::error::built-in keyboard: text typed into a page input did not arrive"
     fi
     grep -E "^(sweep|iconfont)" smoke/tabs.txt || true
+    echo "Gecko blocks and load errors for the icon CDNs:"
+    timeout 60 adb logcat -d -s BacchusBlocked:I BacchusLoad:W | grep -E "cdnjs|jsdelivr" | head -n 20 || true
     if ! grep -qx 'sweep before="bacchus two" select=true title="typed:bacchus"' smoke/tabs.txt; then
       ok=0; echo "::error::built-in keyboard: backspace swipe did not select and delete the last word in a page input"
     fi

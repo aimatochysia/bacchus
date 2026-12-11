@@ -455,6 +455,17 @@ class BrowserChannel(
                 if (!tab.private) emit(tab, "onSessionState", sessionState.toString())
             }
         }
+        // What Gecko's own tracking protection blocks, with its category,
+        // in the log (BacchusBlocked) so a wrongly blocked site can be traced.
+        s.contentBlockingDelegate = object : org.mozilla.geckoview.ContentBlocking.Delegate {
+            override fun onContentBlocked(session: GeckoSession, event: org.mozilla.geckoview.ContentBlocking.BlockEvent) {
+                android.util.Log.i(
+                    "BacchusBlocked",
+                    "${event.uri.take(120)} anti=${event.antiTrackingCategory} safe=${event.safeBrowsingCategory} " +
+                        "cookie=${event.cookieBehaviorCategory} blocking=${event.isBlocking}",
+                )
+            }
+        }
         s.navigationDelegate = object : GeckoSession.NavigationDelegate {
             // Gecko's own page for a failed load is kept; the reason is
             // logged (category and code) so failures can be traced.
