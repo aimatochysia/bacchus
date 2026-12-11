@@ -157,7 +157,13 @@ object BacchusRuntime {
 
     private fun settings(context: Context): GeckoRuntimeSettings {
         val blocking = ContentBlocking.Settings.Builder()
-            .antiTracking(ContentBlocking.AntiTracking.STRICT)
+            // Strict, minus Disconnect's "Content" list: it lists public CDNs
+            // such as cdnjs and jsDelivr, so icon fonts (Font Awesome),
+            // stylesheets and scripts that many sites load from them were
+            // dropped and the sites broke (icons missing). Firefox's strict
+            // mode leaves this list off too. Trackers on those CDNs are still
+            // caught by Shields (EasyPrivacy and the uBlock lists).
+            .antiTracking(ContentBlocking.AntiTracking.STRICT and ContentBlocking.AntiTracking.CONTENT.inv())
             .enhancedTrackingProtectionLevel(ContentBlocking.EtpLevel.STRICT)
             // Total Cookie Protection: block trackers, partition everything else.
             .cookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS)

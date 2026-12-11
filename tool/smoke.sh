@@ -210,7 +210,7 @@ if [ "$ok" = 1 ]; then
       ok=0; echo "::error::built-in keyboard: backspace swipe did not select and delete the last word in a page input"
     fi
     if ! grep -qE "^iconfont title=icons:.*face=loaded.*check=true" smoke/tabs.txt; then
-      echo "::warning::icon fonts: Font Awesome from cdnjs did not load on a page"
+      ok=0; echo "::error::icon fonts: Font Awesome from cdnjs did not load on a page (public CDNs must not be blocked)"
     fi
     if ! grep -qx "look secure normal=false private=true after=false" smoke/tabs.txt; then
       ok=0; echo "::error::private look: a private tab in front must block screenshots, and only then"
